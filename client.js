@@ -49,6 +49,7 @@ const hudAirDashBadge = document.getElementById('hud-airdash-badge');
 const hudControls = document.getElementById('hud-controls');
 const sliderPopoverSens = document.getElementById('slider-popover-sens');
 const lblPopoverSens = document.getElementById('lbl-popover-sens');
+const selGfxQuality = document.getElementById('sel-gfx-quality');
 const btnMutePopover = document.getElementById('btn-mute-popover');
 const btnCamMode = document.getElementById('btn-cam-mode');
 const ballIndicator = document.getElementById('ball-indicator');
@@ -88,6 +89,7 @@ let myId = null;
 let reconnectTimer = null;
 let isUnloading = false;
 let currentLobby = null;
+let currentRoster = {};
 let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
@@ -484,6 +486,7 @@ function connectWS() {
 
       case 'left_lobby':
         currentLobby = null;
+        currentRoster = {};
         latestGameState = null;
         renderPublicLobbies(msg.lobbies);
         setScreen('home');
@@ -491,12 +494,14 @@ function connectWS() {
 
       case 'kicked':
         currentLobby = null;
+        currentRoster = {};
         latestGameState = null;
         setScreen('home');
         showNotify(msg.message || 'Lobiden atıldın!', 4200);
         break;
 
       case 'match_started':
+        currentRoster = {};
         setScreen('game');
         break;
 
@@ -509,9 +514,9 @@ function connectWS() {
         break;
 
       case 'state':
-        latestGameState = msg;
-        handleStateEvents(msg.events || []);
-        updateHud(msg);
+        latestGameState = hydrateState(msg);
+        handleStateEvents(latestGameState.events || []);
+        updateHud(latestGameState);
         break;
 
       case 'match_end':
@@ -561,6 +566,45 @@ function closeSocketOnUnload() {
 }
 window.addEventListener('pagehide', closeSocketOnUnload);
 window.addEventListener('beforeunload', closeSocketOnUnload);
+
+function hydrateState(msg) {
+  if (msg.roster && typeof msg.roster === 'object') {
+    currentRoster = { ...currentRoster, ...msg.roster };
+  }
+  if (Array.isArray(msg.players)) {
+    msg.players = msg.players.map((p) => {
+      if (p.stamina !== undefined) return p;
+      const meta = currentRoster[p.id] || {};
+      const f = p.f || 0;
+      return {
+        id: p.id,
+        name: meta.name || 'Tost',
+        team: meta.team || 'blue',
+        isBot: Boolean(meta.isBot),
+        cosmetic: meta.cosmetic || { bread: 'altin', topping: 'kasar' },
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        vx: p.vx,
+        vy: p.vy,
+        vz: p.vz,
+        yaw: p.yaw,
+        stamina: p.st ?? 100,
+        sprinting: Boolean(f & 1),
+        sliding: Boolean(f & 2),
+        grounded: Boolean(f & 4),
+        canAirDash: Boolean(f & 8),
+        dashTimer: p.dt || 0,
+        dashDirX: p.dx || 0,
+        dashDirZ: p.dz || 0,
+        celebrating: p.cel || null,
+        celebrationTime: p.ct || 0,
+        goals: p.g || 0
+      };
+    });
+  }
+  return msg;
+}
 
 function handleStateEvents(events) {
   for (const ev of events) {
@@ -893,6 +937,14 @@ if (sliderPopoverSens) {
   sliderPopoverSens.onchange = () => sliderPopoverSens.blur();
 }
 
+if (selGfxQuality) {
+  selGfxQuality.value = renderer.graphicsQuality || 'high';
+  selGfxQuality.onchange = () => {
+    renderer.setGraphicsQuality(selGfxQuality.value);
+    selGfxQuality.blur();
+  };
+}
+
 window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 
 // ---- Keyboard Input & Camera-Relative Movement ----
@@ -921,11 +973,33 @@ function buildInputPayload() {
 
   return {
     type: 'input',
-    moveX,
-    moveZ,
+    moveX: Math.round(moveX * 1000) / 1000,
+    moveZ: Math.round(moveZ * 1000) / 1000,
     sprint: keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'),
     jumpSeq
   };
+}
+
+const lastSentInput = { mx: 0, mz: 0, sprint: false, jumpSeq: 0, at: 0 };
+function maybeSendInput(force = false) {
+  if (!isInMatch) return;
+  const p = buildInputPayload();
+  const now = performance.now();
+  const changed =
+    Math.abs(p.moveX - lastSentInput.mx) > 0.015 ||
+    Math.abs(p.moveZ - lastSentInput.mz) > 0.015 ||
+    p.sprint !== lastSentInput.sprint ||
+    p.jumpSeq !== lastSentInput.jumpSeq;
+  const moving = p.moveX !== 0 || p.moveZ !== 0;
+  const elapsed = now - lastSentInput.at;
+  if (force || changed || (moving && elapsed >= 33) || elapsed >= 250) {
+    lastSentInput.mx = p.moveX;
+    lastSentInput.mz = p.moveZ;
+    lastSentInput.sprint = p.sprint;
+    lastSentInput.jumpSeq = p.jumpSeq;
+    lastSentInput.at = now;
+    send(p);
+  }
 }
 
 window.addEventListener('keydown', (e) => {
@@ -943,8 +1017,10 @@ window.addEventListener('keydown', (e) => {
       send({ type: 'skip_replay' });
     } else {
       jumpSeq++;
-      send(buildInputPayload());
+      maybeSendInput(true);
     }
+  } else if (isInMatch) {
+    maybeSendInput(false);
   }
 
   if (isInMatch && !e.repeat) {
@@ -970,17 +1046,19 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   keysDown.delete(e.code);
+  if (isInMatch) maybeSendInput(false);
 });
 
 window.addEventListener('blur', () => {
   keysDown.clear();
+  if (isInMatch) maybeSendInput(true);
 });
 
-// 60Hz input sender while in match
+// Smart delta/throttled input sender (30Hz max when moving, 4Hz keepalive when idle)
 setInterval(() => {
   if (!isInMatch) return;
-  send(buildInputPayload());
-}, 1000 / 60);
+  maybeSendInput(false);
+}, 33);
 
 // ---- Render Loop ----
 let lastTime = performance.now();

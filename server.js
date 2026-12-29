@@ -235,6 +235,7 @@ class Room {
     this.chatLog = [];
     this.bans = new Map(); // banId -> { id, name, ip, sessionId, bannedAt }
     this.nextBanSeq = 1;
+    this.rosterVersion = 1;
 
     // Match state
     this.timer = this.settings.durationSec;
@@ -319,11 +320,13 @@ class Room {
     }
     client.roomCode = this.code;
     client.team = team;
+    client.lastRosterVersion = 0;
     client.input = { moveX: 0, moveZ: 0, sprint: false, jumpSeq: 0 };
     this.clients.set(client.id, client);
 
     if (this.phase !== 'lobby' && this.phase !== 'match_end' && (team === 'blue' || team === 'red')) {
       this.spawnEntityForMember(client.id, client.name, team, false, client.cosmetic, 0, 0, client.goalAnthem, client.goalCelebration);
+      this.rosterVersion++;
     }
 
     this.broadcastLobbyState();
@@ -334,7 +337,9 @@ class Room {
     if (!client) return;
     client.roomCode = null;
     this.clients.delete(clientId);
-    this.entities.delete(clientId);
+    if (this.entities.delete(clientId)) {
+      this.rosterVersion++;
+    }
     this.skipVotes.delete(clientId);
 
     if (this.clients.size === 0) {
@@ -602,6 +607,10 @@ class Room {
 
     setupTeam(blueHumans, 'blue');
     setupTeam(redHumans, 'red');
+    this.rosterVersion++;
+    for (const c of this.clients.values()) {
+      c.lastRosterVersion = 0;
+    }
 
     this.resetForKickoff();
     this.broadcastLobbyState();
@@ -667,34 +676,74 @@ class Room {
     return Math.min(4, Math.max(1, this.clients.size));
   }
 
-  recordReplayFrame() {
-    const players = [];
+  packEntity(p) {
+    const f =
+      (p.sprinting ? 1 : 0) |
+      (p.sliding ? 2 : 0) |
+      (p.grounded ? 4 : 0) |
+      (p.canAirDash ? 8 : 0);
+    const obj = {
+      id: p.id,
+      x: Math.round(p.x * 100) / 100,
+      y: Math.round(p.y * 100) / 100,
+      z: Math.round(p.z * 100) / 100,
+      vx: Math.round(p.vx * 100) / 100,
+      vy: Math.round(p.vy * 100) / 100,
+      vz: Math.round(p.vz * 100) / 100,
+      yaw: Math.round(p.yaw * 1000) / 1000,
+      st: Math.round(p.stamina * 10) / 10,
+      f,
+      g: p.goals
+    };
+    if (p.dashTimer > 0) {
+      obj.dt = Math.round(p.dashTimer * 1000) / 1000;
+      obj.dx = Math.round(p.dashDirX * 1000) / 1000;
+      obj.dz = Math.round(p.dashDirZ * 1000) / 1000;
+    }
+    if (p.celebrationType) {
+      obj.cel = p.celebrationType;
+      obj.ct = Math.round((p.celebrationTime || 0) * 1000) / 1000;
+    }
+    return obj;
+  }
+
+  getRosterMap() {
+    const map = {};
     for (const p of this.entities.values()) {
-      players.push({
-        id: p.id,
+      map[p.id] = {
         name: p.name,
         team: p.team,
         isBot: p.isBot,
-        cosmetic: p.cosmetic,
-        x: Math.round(p.x * 100) / 100,
-        y: Math.round(p.y * 100) / 100,
-        z: Math.round(p.z * 100) / 100,
-        vx: Math.round(p.vx * 100) / 100,
-        vy: Math.round(p.vy * 100) / 100,
-        vz: Math.round(p.vz * 100) / 100,
-        yaw: Math.round(p.yaw * 1000) / 1000,
-        stamina: Math.round(p.stamina * 10) / 10,
-        sprinting: p.sprinting,
-        sliding: p.sliding,
-        grounded: p.grounded,
-        canAirDash: p.canAirDash,
-        dashTimer: Math.round(p.dashTimer * 1000) / 1000,
-        dashDirX: Math.round(p.dashDirX * 1000) / 1000,
-        dashDirZ: Math.round(p.dashDirZ * 1000) / 1000,
-        celebrating: p.celebrationType || null,
-        celebrationTime: Math.round((p.celebrationTime || 0) * 1000) / 1000,
-        goals: p.goals
-      });
+        cosmetic: p.cosmetic
+      };
+    }
+    return map;
+  }
+
+  broadcastStateWithRoster(basePayload) {
+    let baseJson = null;
+    let fullJson = null;
+    for (const c of this.clients.values()) {
+      if (!c.ws || c.ws.readyState !== 1) continue;
+      if (c.lastRosterVersion !== this.rosterVersion) {
+        if (!fullJson) {
+          fullJson = JSON.stringify({ ...basePayload, roster: this.getRosterMap() });
+        }
+        c.ws.send(fullJson);
+        c.lastRosterVersion = this.rosterVersion;
+      } else {
+        if (!baseJson) {
+          baseJson = JSON.stringify(basePayload);
+        }
+        c.ws.send(baseJson);
+      }
+    }
+  }
+
+  recordReplayFrame() {
+    const players = [];
+    for (const p of this.entities.values()) {
+      players.push(this.packEntity(p));
     }
     this.replayBuffer.push({
       ball: {
@@ -1568,38 +1617,14 @@ class Room {
         events: this.events
       };
 
-      this.broadcast(payload);
+      this.broadcastStateWithRoster(payload);
       this.events = [];
       return;
     }
 
     const players = [];
     for (const p of this.entities.values()) {
-      players.push({
-        id: p.id,
-        name: p.name,
-        team: p.team,
-        isBot: p.isBot,
-        cosmetic: p.cosmetic,
-        x: Math.round(p.x * 100) / 100,
-        y: Math.round(p.y * 100) / 100,
-        z: Math.round(p.z * 100) / 100,
-        vx: Math.round(p.vx * 100) / 100,
-        vy: Math.round(p.vy * 100) / 100,
-        vz: Math.round(p.vz * 100) / 100,
-        yaw: Math.round(p.yaw * 1000) / 1000,
-        stamina: Math.round(p.stamina * 10) / 10,
-        sprinting: p.sprinting,
-        sliding: p.sliding,
-        grounded: p.grounded,
-        canAirDash: p.canAirDash,
-        dashTimer: Math.round(p.dashTimer * 1000) / 1000,
-        dashDirX: Math.round(p.dashDirX * 1000) / 1000,
-        dashDirZ: Math.round(p.dashDirZ * 1000) / 1000,
-        celebrating: p.celebrationType || null,
-        celebrationTime: Math.round((p.celebrationTime || 0) * 1000) / 1000,
-        goals: p.goals
-      });
+      players.push(this.packEntity(p));
     }
 
     const payload = {
@@ -1624,7 +1649,7 @@ class Room {
       events: this.events
     };
 
-    this.broadcast(payload);
+    this.broadcastStateWithRoster(payload);
     this.events = [];
   }
 }
@@ -1802,6 +1827,7 @@ wss.on('connection', (ws, req) => {
           if (ent) {
             ent.cosmetic = client.cosmetic;
             ent.goalAnthem = client.goalAnthem;
+            room.rosterVersion++;
           }
           room.broadcastLobbyState();
         }

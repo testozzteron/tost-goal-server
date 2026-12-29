@@ -582,11 +582,29 @@ export class GameRenderer {
     this.padMeshes = [];
     this.spectators = [];
     this.particles = [];
+    this.particlePool = [];
+    this.particleGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.particleMatCache = new Map();
+    this.shockwaveGeo = new THREE.RingGeometry(0.6, 1.05, 24);
     this.shockwaves = [];
     this.goalFlashTimer = 0;
     this.goalFlashTeam = null;
 
+    // Reusable scratch vectors (zero per-frame GC allocations)
+    this._v1 = new THREE.Vector3();
+    this._v2 = new THREE.Vector3();
+    this._v3 = new THREE.Vector3();
+    this._v4 = new THREE.Vector3();
+    this._axis = new THREE.Vector3();
+    this._camFwd = new THREE.Vector3();
+
+    const savedGfx = localStorage.getItem('tost_gfx_quality');
+    this.graphicsQuality = ['low', 'medium', 'high'].includes(savedGfx) ? savedGfx : 'high';
+    this.particleScale = 1.0;
+    this.maxParticles = 180;
+
     this.buildLights();
+    this.setGraphicsQuality(this.graphicsQuality);
     this.buildCurrentArena();
     this.buildBall();
 
@@ -661,16 +679,79 @@ export class GameRenderer {
     }
   }
 
+  setGraphicsQuality(level = 'high') {
+    const q = ['low', 'medium', 'high'].includes(level) ? level : 'high';
+    this.graphicsQuality = q;
+    localStorage.setItem('tost_gfx_quality', q);
+
+    const dpr = window.devicePixelRatio || 1;
+    if (q === 'low') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.0));
+      this.renderer.shadowMap.enabled = false;
+      if (this.sunLight) this.sunLight.castShadow = false;
+      this.particleScale = 0.35;
+      this.maxParticles = 55;
+    } else if (q === 'medium') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      if (this.sunLight) {
+        this.sunLight.castShadow = true;
+        if (this.sunLight.shadow.mapSize.width !== 1024) {
+          this.sunLight.shadow.mapSize.set(1024, 1024);
+          if (this.sunLight.shadow.map) {
+            this.sunLight.shadow.map.dispose();
+            this.sunLight.shadow.map = null;
+          }
+        }
+      }
+      this.particleScale = 0.65;
+      this.maxParticles = 110;
+    } else {
+      this.renderer.setPixelRatio(Math.min(dpr, 2.0));
+      this.renderer.shadowMap.enabled = true;
+      if (this.sunLight) {
+        this.sunLight.castShadow = true;
+        if (this.sunLight.shadow.mapSize.width !== 2048) {
+          this.sunLight.shadow.mapSize.set(2048, 2048);
+          if (this.sunLight.shadow.map) {
+            this.sunLight.shadow.map.dispose();
+            this.sunLight.shadow.map = null;
+          }
+        }
+      }
+      this.particleScale = 1.0;
+      this.maxParticles = 180;
+    }
+
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    return q;
+  }
+
   rebuildArena(mapSize = 'normal', goalSize = 'normal') {
     const key = `${mapSize}_${goalSize}`;
     if (key === this.currentArenaKey) return;
     this.currentArenaKey = key;
     this.arena = computeArenaConfig(mapSize, goalSize);
 
-    // Cleanly dispose old arena meshes
+    // Cleanly dispose old arena geometries, materials, and canvas textures
+    const geos = new Set();
+    const mats = new Set();
+    const texs = new Set();
     this.arenaGroup.traverse((obj) => {
-      if (obj.geometry) obj.geometry.dispose();
+      if (obj.geometry) geos.add(obj.geometry);
+      if (obj.material) {
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of list) {
+          mats.add(m);
+          if (m.map) texs.add(m.map);
+        }
+      }
     });
+    for (const g of geos) g.dispose();
+    for (const t of texs) t.dispose();
+    for (const m of mats) m.dispose();
+
     this.scene.remove(this.arenaGroup);
     this.arenaGroup = new THREE.Group();
     this.scene.add(this.arenaGroup);
@@ -872,12 +953,39 @@ export class GameRenderer {
       this.arenaGroup.add(rib);
     }
 
-    // Horizontal glowing gold belt rail at mid-height
-    const beltPts = perim.map((p) => new THREE.Vector3(p.x, rBot, p.z));
-    beltPts.push(beltPts[0].clone());
-    const beltCurve = new THREE.CatmullRomCurve3(beltPts, true);
-    const beltMesh = new THREE.Mesh(new THREE.TubeGeometry(beltCurve, 120, 0.24, 6, true), ribMat);
-    this.arenaGroup.add(beltMesh);
+    // Horizontal glowing gold belt rail at mid-height — split cleanly around BOTH goal mouths!
+    const isInsideGoalMouth = (p) => Math.abs(p.z) > hl - 0.6 && Math.abs(p.x) < gw + 0.15;
+    let startIdx = perim.findIndex((p) => p.z > hl - 0.6 && Math.abs(p.x) < gw);
+    if (startIdx < 0) startIdx = 0;
+
+    const runs = [];
+    let currentRun = [];
+    for (let k = 0; k < perim.length; k++) {
+      const p = perim[(startIdx + k) % perim.length];
+      if (isInsideGoalMouth(p)) {
+        if (currentRun.length > 0) {
+          runs.push(currentRun);
+          currentRun = [];
+        }
+      } else {
+        currentRun.push(p);
+      }
+    }
+    if (currentRun.length > 0) runs.push(currentRun);
+
+    for (const run of runs) {
+      if (run.length < 2) continue;
+      const pts = run.map((p) => new THREE.Vector3(p.x, rBot, p.z));
+      const first = run[0];
+      const last = run[run.length - 1];
+      const startPost = new THREE.Vector3((first.x < 0 ? -1 : 1) * gw, rBot, (first.z < 0 ? -1 : 1) * hl);
+      const endPost = new THREE.Vector3((last.x < 0 ? -1 : 1) * gw, rBot, (last.z < 0 ? -1 : 1) * hl);
+      if (startPost.distanceTo(pts[0]) > 0.15) pts.unshift(startPost);
+      if (endPost.distanceTo(pts[pts.length - 1]) > 0.15) pts.push(endPost);
+      const beltCurve = new THREE.CatmullRomCurve3(pts, false);
+      const beltMesh = new THREE.Mesh(new THREE.TubeGeometry(beltCurve, 64, 0.24, 6, false), ribMat);
+      this.arenaGroup.add(beltMesh);
+    }
 
     // 3. Enlarged Goals (Blue at -Z, Red at +Z)
     this.goalBackdrops = {};
@@ -1072,15 +1180,13 @@ export class GameRenderer {
 
     // ---- 4. CHEERING TOAST SPECTATORS PERCHED ON THE TOASTER DECKS ----
     const specGeo = new THREE.BoxGeometry(1.25, 1.55, 0.6);
-    const specColors = [0xf2c16b, 0xff6b6b, 0x4da6ff, 0xffe066, 0x7ae582];
+    const specMats = [0xf2c16b, 0xff6b6b, 0x4da6ff, 0xffe066, 0x7ae582].map(
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.7 })
+    );
     for (const sx of [-1, 1]) {
       for (let i = 0; i < 28; i++) {
         const zPos = -hl * 0.85 + (i / 27) * (hl * 1.7);
-        const mat = new THREE.MeshStandardMaterial({
-          color: specColors[i % specColors.length],
-          roughness: 0.7
-        });
-        const spec = new THREE.Mesh(specGeo, mat);
+        const spec = new THREE.Mesh(specGeo, specMats[i % specMats.length]);
         const baseY = 1.85;
         spec.position.set(sx * (hw + 7.5), baseY, zPos);
         spec.rotation.y = sx === 1 ? -Math.PI / 2 : Math.PI / 2;
@@ -1214,17 +1320,33 @@ export class GameRenderer {
   }
 
   spawnParticles(x, y, z, colorHex, count = 14, speed = 10, size = 0.26) {
-    const geo = new THREE.BoxGeometry(size, size, size);
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(geo, mat);
+    const scaledCount = Math.max(1, Math.round(count * this.particleScale));
+    let mat = this.particleMatCache.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this.particleMatCache.set(colorHex, mat);
+    }
+
+    for (let i = 0; i < scaledCount; i++) {
+      if (this.particles.length >= this.maxParticles) break;
+      let mesh = this.particlePool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.particleGeo, mat);
+        this.scene.add(mesh);
+      } else {
+        mesh.material = mat;
+        mesh.visible = true;
+      }
       mesh.position.set(x, y, z);
+      mesh.rotation.set(0, 0, 0);
+      mesh.scale.setScalar(size);
+
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.random() * Math.PI * 0.7;
       const sp = speed * (0.4 + Math.random() * 0.8);
-      this.scene.add(mesh);
       this.particles.push({
         mesh,
+        baseSize: size,
         vx: Math.cos(theta) * Math.sin(phi) * sp,
         vy: Math.cos(phi) * sp + 2.5,
         vz: Math.sin(theta) * Math.sin(phi) * sp,
@@ -1241,7 +1363,7 @@ export class GameRenderer {
       opacity: 0.85,
       side: THREE.DoubleSide
     });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.05, 24), mat);
+    const ring = new THREE.Mesh(this.shockwaveGeo, mat);
     ring.position.set(x, y, z);
     ring.lookAt(x + dx, y, z + dz);
     this.scene.add(ring);
@@ -1307,10 +1429,9 @@ export class GameRenderer {
   }
 
   initFreeCamFromCurrent() {
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    this.freeOrbitYaw = Math.atan2(dir.x, dir.z);
-    this.freeOrbitPitch = Math.max(-0.85, Math.min(0.22, Math.asin(Math.max(-0.98, Math.min(0.98, dir.y)))));
+    this.camera.getWorldDirection(this._camFwd);
+    this.freeOrbitYaw = Math.atan2(this._camFwd.x, this._camFwd.z);
+    this.freeOrbitPitch = Math.max(-0.85, Math.min(0.22, Math.asin(Math.max(-0.98, Math.min(0.98, this._camFwd.y)))));
   }
 
   updateFreeCam(dt, localPlayer) {
@@ -1324,25 +1445,65 @@ export class GameRenderer {
       pz = pMesh ? pMesh.position.z : localPlayer.z;
     }
 
-    const pivot = new THREE.Vector3(px, py + 2.3, pz);
+    const pivot = this._v1.set(px, py + 2.3, pz);
     const cosP = Math.cos(this.freeOrbitPitch);
-    const look = new THREE.Vector3(
+    const look = this._v2.set(
       Math.sin(this.freeOrbitYaw) * cosP,
       Math.sin(this.freeOrbitPitch),
       Math.cos(this.freeOrbitYaw) * cosP
     ).normalize();
 
-    const desiredPos = pivot.clone().addScaledVector(look, -this.freeOrbitDist);
-    desiredPos.y = Math.max(1.8, desiredPos.y);
-    const desiredLook = pivot.clone().addScaledVector(look, 12);
+    // Spring-arm camera collision against inner arena walls & corners so tribün/walls NEVER block the view!
+    const margin = 2.3;
+    const maxX = this.arena.halfWidth - margin;
+    const maxZ = this.arena.halfLength - margin;
+    const minY = 1.6;
+    const maxY = this.arena.height - 2.2;
+    const bx = -look.x;
+    const by = -look.y;
+    const bz = -look.z;
 
-    this.camera.position.lerp(desiredPos, Math.min(1, dt * 18));
+    let tMax = this.freeOrbitDist;
+    if (bx > 0.001) tMax = Math.min(tMax, (maxX - pivot.x) / bx);
+    else if (bx < -0.001) tMax = Math.min(tMax, (-maxX - pivot.x) / bx);
+    if (bz > 0.001) tMax = Math.min(tMax, (maxZ - pivot.z) / bz);
+    else if (bz < -0.001) tMax = Math.min(tMax, (-maxZ - pivot.z) / bz);
+    if (by > 0.001) tMax = Math.min(tMax, (maxY - pivot.y) / by);
+    else if (by < -0.001) tMax = Math.min(tMax, (minY - pivot.y) / by);
+
+    // Pull in slightly at rounded corners too
+    const innerW = this.arena.halfWidth - this.arena.cornerRadius;
+    const innerL = this.arena.halfLength - this.arena.cornerRadius;
+    const maxCornerR = Math.max(1, this.arena.cornerRadius - margin);
+    for (let iter = 0; iter < 3; iter++) {
+      const cx = pivot.x + bx * tMax;
+      const cz = pivot.z + bz * tMax;
+      const qx = Math.abs(cx) - innerW;
+      const qz = Math.abs(cz) - innerL;
+      if (qx > 0 && qz > 0) {
+        const d = Math.hypot(qx, qz);
+        if (d > maxCornerR) {
+          tMax *= maxCornerR / d;
+        }
+      }
+    }
+
+    tMax = Math.max(3.0, Math.min(this.freeOrbitDist, tMax));
+    const desiredPos = this._v3.copy(pivot).addScaledVector(look, -tMax);
+    desiredPos.x = Math.max(-maxX, Math.min(maxX, desiredPos.x));
+    desiredPos.y = Math.max(minY, Math.min(maxY, desiredPos.y));
+    desiredPos.z = Math.max(-maxZ, Math.min(maxZ, desiredPos.z));
+
+    const desiredLook = this._v4.copy(pivot).addScaledVector(look, 12);
+    const posLerp = tMax < this.freeOrbitDist - 0.5 ? Math.min(1, dt * 26) : Math.min(1, dt * 18);
+
+    this.camera.position.lerp(desiredPos, posLerp);
     this.cameraLookAt.lerp(desiredLook, Math.min(1, dt * 22));
     this.camera.lookAt(this.cameraLookAt);
   }
 
   getCameraBasisXZ() {
-    const forward = new THREE.Vector3();
+    const forward = this._camFwd;
     this.camera.getWorldDirection(forward);
     forward.y = 0;
     if (forward.lengthSq() < 0.0001) {
@@ -1361,7 +1522,7 @@ export class GameRenderer {
   }
 
   getBallScreenIndicator() {
-    const pos = this.ballMesh.position.clone();
+    const pos = this._v1.copy(this.ballMesh.position);
     pos.project(this.camera);
     const isBehind = pos.z > 1;
     const onScreen = !isBehind && Math.abs(pos.x) <= 0.92 && Math.abs(pos.y) <= 0.92;
@@ -1415,8 +1576,11 @@ export class GameRenderer {
       const pt = this.particles[i];
       pt.life -= dt;
       if (pt.life <= 0) {
-        this.scene.remove(pt.mesh);
-        this.particles.splice(i, 1);
+        pt.mesh.visible = false;
+        this.particlePool.push(pt.mesh);
+        const lastIdx = this.particles.length - 1;
+        if (i !== lastIdx) this.particles[i] = this.particles[lastIdx];
+        this.particles.pop();
         continue;
       }
       pt.vy -= 22 * dt;
@@ -1426,7 +1590,7 @@ export class GameRenderer {
       pt.mesh.rotation.x += 6 * dt;
       pt.mesh.rotation.y += 5 * dt;
       const sc = Math.max(0.05, pt.life / pt.maxLife);
-      pt.mesh.scale.setScalar(sc);
+      pt.mesh.scale.setScalar(pt.baseSize * sc);
     }
 
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
@@ -1484,11 +1648,11 @@ export class GameRenderer {
     }
 
     const b = state.ball;
-    this.ballMesh.position.lerp(new THREE.Vector3(b.x, b.y, b.z), Math.min(1, dt * 26));
+    this.ballMesh.position.lerp(this._v1.set(b.x, b.y, b.z), Math.min(1, dt * 26));
     const speedXZ = Math.hypot(b.vx, b.vz);
     if (speedXZ > 0.2) {
-      const axis = new THREE.Vector3(b.vz, 0, -b.vx).normalize();
-      this.ballMesh.rotateOnWorldAxis(axis, (speedXZ * dt) / BALL.radius);
+      this._axis.set(b.vz, 0, -b.vx).normalize();
+      this.ballMesh.rotateOnWorldAxis(this._axis, (speedXZ * dt) / BALL.radius);
     }
     this.ballShadowRing.position.set(this.ballMesh.position.x, 0.05, this.ballMesh.position.z);
     const heightScale = Math.max(0.45, 1.15 - (this.ballMesh.position.y - BALL.radius) * 0.035);
@@ -1522,7 +1686,7 @@ export class GameRenderer {
         this.playerMeshes.set(p.id, mesh);
       }
 
-      mesh.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 24));
+      mesh.position.lerp(this._v1.set(p.x, p.y, p.z), Math.min(1, dt * 24));
       const u = mesh.userData;
       u.groundRing.position.y = Math.max(0.05, 0.06 - mesh.position.y);
 
@@ -1712,8 +1876,8 @@ export class GameRenderer {
     const dist = 9.8;
     const camX = Math.max(-this.arena.halfWidth + 4, Math.min(this.arena.halfWidth - 4, mesh.position.x + Math.sin(angle) * dist));
     const camZ = Math.max(-this.arena.halfLength + 4, Math.min(this.arena.halfLength - 4, mesh.position.z + Math.cos(angle) * dist));
-    const desiredPos = new THREE.Vector3(camX, 4.3, camZ);
-    const desiredLook = new THREE.Vector3(mesh.position.x, 2.2, mesh.position.z);
+    const desiredPos = this._v1.set(camX, 4.3, camZ);
+    const desiredLook = this._v2.set(mesh.position.x, 2.2, mesh.position.z);
 
     this.camera.position.lerp(desiredPos, Math.min(1, dt * 7.5));
     this.cameraLookAt.lerp(desiredLook, Math.min(1, dt * 10));
@@ -1731,13 +1895,13 @@ export class GameRenderer {
 
     const scorerMesh = replay.scorerId ? this.playerMeshes.get(replay.scorerId) : null;
     const focusPos = scorerMesh
-      ? new THREE.Vector3().lerpVectors(scorerMesh.position, ballPos, 0.58)
-      : ballPos.clone();
+      ? this._v3.lerpVectors(scorerMesh.position, ballPos, 0.58)
+      : this._v3.copy(ballPos);
 
     let cutIndex = 0;
     let targetFov = 50;
-    const desiredPos = new THREE.Vector3();
-    const desiredLook = new THREE.Vector3();
+    const desiredPos = this._v1;
+    const desiredLook = this._v2;
 
     if (progress < 0.42) {
       cutIndex = 0;
@@ -1793,8 +1957,8 @@ export class GameRenderer {
   updateCamera(dt, localPlayer) {
     const ballPos = this.ballMesh.position;
     const scale = Math.max(1, this.arena.halfLength / 48);
-    let desiredPos = new THREE.Vector3(58 * scale, 38 * scale, 0);
-    let desiredLook = new THREE.Vector3(ballPos.x * 0.35, 3, ballPos.z * 0.35);
+    const desiredPos = this._v1.set(58 * scale, 38 * scale, 0);
+    const desiredLook = this._v2.set(ballPos.x * 0.35, 3, ballPos.z * 0.35);
 
     if (this.cameraMode === 'stadium' || !localPlayer) {
       desiredPos.set(60 * scale, 38 * scale, ballPos.z * 0.28);
