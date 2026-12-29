@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TOST GOAL! — Kaşar Topuyla 3D Tost Futbolu</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Toast notifications / errors -->
+  <div id="toast-notify" class="toast-notify hidden"></div>
+
+  <!-- MINIMAL SETTINGS WIDGET -->
+  <div id="sound-widget" class="sound-widget">
+    <button id="btn-sound-toggle" class="sound-pill-btn" title="Ses ve kamera ayarları">⚙️ Ayarlar</button>
+    <div id="sound-popover" class="sound-popover hidden">
+      <div class="vol-row">
+        <div class="vol-label-row">
+          <span>🎵 Gol Müziği Sesi</span>
+          <span id="lbl-goal-vol">85%</span>
+        </div>
+        <input id="slider-goal-vol" class="vol-slider" type="range" min="0" max="100" value="85" />
+      </div>
+      <div class="vol-row">
+        <div class="vol-label-row">
+          <span>⚽ Top &amp; Efekt Sesleri</span>
+          <span id="lbl-sfx-vol">85%</span>
+        </div>
+        <input id="slider-sfx-vol" class="vol-slider" type="range" min="0" max="100" value="85" />
+      </div>
+      <div class="vol-row">
+        <div class="vol-label-row">
+          <span>🎯 Fare Kamerası Sens</span>
+          <span id="lbl-popover-sens">1.0x</span>
+        </div>
+        <input id="slider-popover-sens" class="vol-slider" type="range" min="20" max="300" value="100" />
+      </div>
+      <button id="btn-mute-popover" class="btn btn-secondary btn-sm" style="width:100%;">🔊 Sesi Kapat (M)</button>
+    </div>
+  </div>
+
+  <!-- HOME SCREEN -->
+  <div id="screen-home" class="overlay-screen">
+    <div class="panel home-panel">
+      <div class="brand-header">
+        <div class="brand-badge">🍞 + 🧀 = ⚽</div>
+        <h1>TOST <span>GOAL!</span></h1>
+        <p class="subtitle">Tost makinesinin içinde, tereyağlı sahada kaşar topuyla 3D tost futbolu — kay, zıpla, havada yönlü atıl!</p>
+      </div>
+
+      <div class="home-grid">
+        <!-- Left column: Profile & Cosmetics -->
+        <div class="subcard">
+          <h3>Tostunu Hazırla</h3>
+          <label class="field-label" for="input-name">Oyuncu Adı</label>
+          <input id="input-name" class="text-input" type="text" maxlength="18" placeholder="KaşarlıTost" />
+
+          <label class="field-label">Ekmek Kıvamı</label>
+          <div id="bread-picker" class="chip-group"></div>
+
+          <label class="field-label">Malzeme / Aksesuar</label>
+          <div id="topping-picker" class="chip-group"></div>
+
+          <div class="anthem-label-row">
+            <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Gol atınca herkes duyar!)</span></label>
+            <button id="btn-preview-anthem" class="btn-link" type="button">▶ Dinle</button>
+          </div>
+          <div id="goal-anthem-picker" class="chip-group"></div>
+
+          <label class="field-label">🎉 Gol Sevinci</label>
+          <div id="goal-celebration-picker" class="chip-group"></div>
+
+          <div class="mini-controls-box">
+            <strong>Kontroller:</strong>
+            <span><kbd>WASD</kbd> Hareket</span>
+            <span><kbd>SHIFT</kbd> Sprint</span>
+            <span><kbd>SPACE</kbd> Zıpla</span>
+            <span><kbd>Havada SPACE + YÖN</kbd> Yönlü Atılma!</span>
+          </div>
+        </div>
+
+        <!-- Right column: Play & Lobbies -->
+        <div class="subcard">
+          <h3>Oyna</h3>
+          <div class="action-stack">
+            <button id="btn-quick-solo" class="btn btn-primary btn-lg">⚡ Hızlı Oyna (Botlarla 2v2)</button>
+            <button id="btn-create-lobby" class="btn btn-gold btn-lg">🏟️ Arkadaşlarla Lobi Kur</button>
+          </div>
+
+          <div class="divider"><span>veya oda koduyla katıl</span></div>
+
+          <div class="join-row">
+            <input id="input-room-code" class="text-input code-input" type="text" maxlength="6" placeholder="ODA KODU" />
+            <button id="btn-join-code" class="btn btn-secondary">Katıl</button>
+          </div>
+
+          <div class="lobbies-header">
+            <h4>Açık Lobiler</h4>
+            <button id="btn-refresh-lobbies" class="btn-link">Yenile ↻</button>
+          </div>
+          <div id="public-lobbies-list" class="lobbies-list">
+            <div class="empty-note">Henüz açık lobi yok. İlk lobiyi sen kur!</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOBBY SCREEN -->
+  <div id="screen-lobby" class="overlay-screen hidden">
+    <div class="panel lobby-panel">
+      <div class="lobby-top">
+        <div>
+          <span class="room-label">ODA KODU</span>
+          <div class="room-code-row">
+            <span id="lobby-code" class="room-code">-----</span>
+            <button id="btn-copy-invite" class="btn btn-gold btn-sm">🔗 Davet Linki Kopyala</button>
+          </div>
+        </div>
+        <button id="btn-leave-lobby" class="btn btn-danger btn-sm">Lobiden Çık</button>
+      </div>
+
+      <div class="lobby-grid">
+        <!-- Teams -->
+        <div class="teams-area">
+          <div class="team-column team-blue">
+            <div class="team-col-header">
+              <span>🔵 Mavi Takım</span>
+              <button class="btn btn-sm btn-blue" data-switch-team="blue">Katıl</button>
+            </div>
+            <div id="team-blue-list" class="player-list"></div>
+          </div>
+
+          <div class="team-column team-red">
+            <div class="team-col-header">
+              <span>🔴 Kırmızı Takım</span>
+              <button class="btn btn-sm btn-red" data-switch-team="red">Katıl</button>
+            </div>
+            <div id="team-red-list" class="player-list"></div>
+          </div>
+
+          <div class="team-column team-spec">
+            <div class="team-col-header">
+              <span>👀 İzleyici</span>
+              <button class="btn btn-sm btn-secondary" data-switch-team="spectator">Geç</button>
+            </div>
+            <div id="team-spec-list" class="player-list"></div>
+          </div>
+        </div>
+
+        <!-- Settings & Chat -->
+        <div class="lobby-side">
+          <div class="subcard">
+            <h3>Maç Ayarları <span id="host-only-tag" class="pill-small">Lider</span></h3>
+            <div class="setting-row">
+              <label for="sel-duration">Maç Süresi</label>
+              <select id="sel-duration" class="select-input">
+                <option value="120">2 Dakika</option>
+                <option value="180" selected>3 Dakika</option>
+                <option value="300">5 Dakika</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-score-limit">Gol Limiti</label>
+              <select id="sel-score-limit" class="select-input">
+                <option value="0">Sınırsız</option>
+                <option value="3">3 Gol</option>
+                <option value="5" selected>5 Gol</option>
+                <option value="7">7 Gol</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-bot-fill">Bot Doldurma</label>
+              <select id="sel-bot-fill" class="select-input">
+                <option value="off">Kapalı (Sadece Oyuncular)</option>
+                <option value="1v1">1v1'e Tamamla</option>
+                <option value="2v2" selected>2v2'ye Tamamla</option>
+                <option value="3v3">3v3'e Tamamla</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-map-size">Saha Boyutu</label>
+              <select id="sel-map-size" class="select-input">
+                <option value="normal" selected>Normal (64×96)</option>
+                <option value="large">Büyük (84×124)</option>
+                <option value="mega">Dev Stadyum (104×152)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-goal-size">Kale Boyutu</label>
+              <select id="sel-goal-size" class="select-input">
+                <option value="normal" selected>Normal Kale</option>
+                <option value="large">Büyük Kale</option>
+                <option value="mega">Dev Kale</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-public">Görünürlük</label>
+              <select id="sel-public" class="select-input">
+                <option value="true" selected>Herkese Açık</option>
+                <option value="false">Sadece Kodla</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="subcard chat-card">
+            <h3>Lobi Sohbeti</h3>
+            <div id="lobby-chat-log" class="chat-log"></div>
+            <form id="lobby-chat-form" class="chat-form">
+              <input id="lobby-chat-input" class="text-input" type="text" maxlength="120" placeholder="Mesaj yaz..." />
+              <button type="submit" class="btn btn-secondary btn-sm">Gönder</button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      <div class="lobby-footer">
+        <button id="btn-start-match" class="btn btn-primary btn-lg">⚽ MAÇI BAŞLAT</button>
+        <div id="waiting-host-msg" class="waiting-msg hidden">Lobi liderinin maçı başlatması bekleniyor...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- IN-GAME HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Scoreboard -->
+    <div class="scoreboard">
+      <div class="score-side score-blue">
+        <span class="team-tag">MAVİ</span>
+        <span id="hud-score-blue" class="score-num">0</span>
+      </div>
+      <div class="score-center">
+        <div id="hud-clock" class="clock">03:00</div>
+        <div id="hud-overtime" class="overtime-badge hidden">ALTIN GOL!</div>
+      </div>
+      <div class="score-side score-red">
+        <span id="hud-score-red" class="score-num">0</span>
+        <span class="team-tag">KIRMIZI</span>
+      </div>
+    </div>
+
+    <!-- Top Right Utility Controls -->
+    <div class="hud-top-right">
+      <button id="btn-cam-mode" class="hud-pill" title="C: Top, V: Saha, F: Fare Kamerası">📷 Takip</button>
+      <button id="btn-hud-lobby" class="hud-pill hud-pill-danger">🚪 Çık</button>
+    </div>
+
+    <!-- Off-screen Kaşar Ball Arrow -->
+    <div id="ball-indicator" class="ball-indicator hidden">🧀</div>
+
+    <!-- Quick Chat Feed -->
+    <div id="quick-chat-feed" class="quick-chat-feed"></div>
+
+    <!-- Bottom Left Controls Guide -->
+    <div id="hud-controls" class="hud-controls">
+      <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint</div>
+      <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma</div>
+      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare Kamerası &nbsp;|&nbsp; <kbd>1-4</kbd> Sohbet &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
+    </div>
+
+    <!-- Bottom Right Sprint Stamina & Air Dash Status -->
+    <div class="hud-bottom-right">
+      <div id="hud-airdash-badge" class="airdash-badge">⚡ HAVADA ATILMA: SPACE ×2 + YÖN</div>
+      <div class="stamina-box">
+        <div class="stamina-label">
+          <span>🧈 SPRINT (SHIFT)</span>
+          <span id="hud-stamina-num">100</span>
+        </div>
+        <div class="stamina-track">
+          <div id="hud-stamina-fill" class="stamina-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center Big Banners (Countdown / Goal) -->
+    <div id="center-banner" class="center-banner hidden">
+      <div id="banner-title" class="banner-title">3</div>
+      <div id="banner-sub" class="banner-sub"></div>
+    </div>
+
+    <!-- Stylized Goal Replay Cinema Overlay -->
+    <div id="replay-overlay" class="replay-overlay hidden">
+      <div class="letterbox-bar letterbox-top">
+        <div class="replay-broadcast-left">
+          <span class="replay-live-pill"><span class="rec-dot"></span> GOL TEKRARI</span>
+          <span id="replay-slowmo-pill" class="replay-slowmo-pill hidden">⏱️ AĞIR ÇEKİM</span>
+        </div>
+        <div id="replay-scorer-pill" class="replay-scorer-pill">⚽ Gol</div>
+      </div>
+
+      <div class="letterbox-bar letterbox-bottom">
+        <div id="replay-skip-bar" class="replay-skip-bar">
+          <span id="replay-skip-label">⏭️ GEÇMEK İÇİN <kbd>SPACE</kbd> BAS</span>
+          <span id="replay-skip-count" class="replay-skip-count">0 / 4</span>
+          <div id="replay-skip-pips" class="replay-skip-pips"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MATCH END MODAL -->
+  <div id="screen-match-end" class="overlay-screen hidden">
+    <div class="panel end-panel">
+      <div id="end-trophy" class="end-trophy">🏆</div>
+      <h2 id="end-title">MAVİ TAKIM KAZANDI!</h2>
+      <div id="end-scoreline" class="end-scoreline">3 - 1</div>
+      <div id="end-stats-list" class="end-stats-list"></div>
+      <div class="end-actions">
+        <button id="btn-rematch" class="btn btn-primary btn-lg">🔁 Tekrar Oyna</button>
+        <button id="btn-back-lobby" class="btn btn-gold btn-lg">🏟️ Lobiye Dön</button>
+        <button id="btn-back-home" class="btn btn-secondary">Ana Menü</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./client.js"></script>
+</body>
+</html>

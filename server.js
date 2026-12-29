@@ -1,0 +1,1771 @@
+import express from 'express';
+import http from 'http';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
+import {
+  BALL,
+  BOOST_PADS,
+  BOT_NAMES,
+  BROADCAST_RATE,
+  COSMETICS,
+  DEFAULT_SETTINGS,
+  FIXED_DT,
+  GOAL_ANTHEMS,
+  GOAL_CELEBRATIONS,
+  GOAL_PRESETS,
+  MAP_PRESETS,
+  PLAYER,
+  QUICK_CHATS,
+  TICK_RATE,
+  computeArenaConfig
+} from './constants.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT || 3000);
+
+function getGoalAnthems() {
+  return [...GOAL_ANTHEMS];
+}
+
+function sanitizeGoalAnthem(raw) {
+  return GOAL_ANTHEMS.some((a) => a.id === raw) ? raw : 'askin_olayim';
+}
+
+function sanitizeGoalCelebration(raw) {
+  return GOAL_CELEBRATIONS.some((c) => c.id === raw) ? raw : 'siuu';
+}
+
+// ---- Express App (Render-hardened flat root) ----
+const app = express();
+app.set('trust proxy', 1);
+
+const BLOCKED_STATIC_PATHS = new Set([
+  '/server.js',
+  '/package.json',
+  '/package-lock.json',
+  '/render.yaml',
+  '/readme.md',
+  '/.gitignore'
+]);
+
+app.use((req, res, next) => {
+  const normalized = (req.path || '').toLowerCase();
+  if (
+    BLOCKED_STATIC_PATHS.has(normalized) ||
+    normalized.startsWith('/.') ||
+    normalized.startsWith('/node_modules')
+  ) {
+    return res.status(403).type('text/plain').send('Forbidden');
+  }
+  return next();
+});
+
+app.get('/health', (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    rooms: rooms.size,
+    players: wss.clients.size,
+    uptimeSec: Math.round(process.uptime())
+  });
+});
+
+app.use(express.static(__dirname, { index: 'index.html' }));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server });
+
+// 25-second WebSocket keepalive heartbeat so Render's proxy never drops idle lobby connections
+const HEARTBEAT_INTERVAL_MS = 25000;
+const heartbeatTimer = setInterval(() => {
+  for (const wsClient of wss.clients) {
+    if (wsClient.isAlive === false) {
+      wsClient.terminate();
+      continue;
+    }
+    wsClient.isAlive = false;
+    try {
+      wsClient.ping();
+    } catch {
+      wsClient.terminate();
+    }
+  }
+}, HEARTBEAT_INTERVAL_MS);
+
+wss.on('close', () => {
+  clearInterval(heartbeatTimer);
+});
+
+// ---- Helpers ----
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const rooms = new Map();
+let nextClientId = 1;
+
+function generateRoomCode() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let code = '';
+    for (let i = 0; i < 5; i++) {
+      code += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    }
+    if (!rooms.has(code)) return code;
+  }
+  return `T${Date.now().toString(36).slice(-4).toUpperCase()}`;
+}
+
+function sanitizeName(raw) {
+  const s = String(raw || '').trim().slice(0, 18);
+  return s || 'KaşarlıTost';
+}
+
+function sanitizeCosmetic(raw) {
+  const validBread = COSMETICS.breadStyles.some((b) => b.id === raw?.bread) ? raw.bread : 'altin';
+  const validTopping = COSMETICS.toppings.some((t) => t.id === raw?.topping) ? raw.topping : 'kasar';
+  return { bread: validBread, topping: validTopping };
+}
+
+function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
+  const durationSec = [120, 180, 300].includes(Number(raw?.durationSec))
+    ? Number(raw.durationSec)
+    : prev.durationSec;
+  const scoreLimit = [0, 3, 5, 7].includes(Number(raw?.scoreLimit))
+    ? Number(raw.scoreLimit)
+    : prev.scoreLimit;
+  const botFill = ['off', '1v1', '2v2', '3v3'].includes(raw?.botFill)
+    ? raw.botFill
+    : prev.botFill;
+  const mapSize = MAP_PRESETS[raw?.mapSize] ? raw.mapSize : (prev.mapSize || 'normal');
+  const goalSize = GOAL_PRESETS[raw?.goalSize] ? raw.goalSize : (prev.goalSize || 'normal');
+  const isPublic = typeof raw?.isPublic === 'boolean' ? raw.isPublic : prev.isPublic;
+  return { durationSec, scoreLimit, botFill, mapSize, goalSize, isPublic };
+}
+
+function sendJson(ws, payload) {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function normalizeAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function lerpAngle(a, b, t) {
+  const diff = normalizeAngle(b - a);
+  return a + diff * Math.min(1, t);
+}
+
+// ---- Physics & Room Class ----
+class Room {
+  constructor(code, hostClient, settings = DEFAULT_SETTINGS) {
+    this.code = code;
+    this.hostId = hostClient.id;
+    this.settings = sanitizeSettings(settings);
+    this.arena = computeArenaConfig(this.settings.mapSize, this.settings.goalSize);
+    this.phase = 'lobby'; // lobby | countdown | playing | goal_celebration | goal_replay | match_end
+    this.clients = new Map();
+    this.chatLog = [];
+
+    // Match state
+    this.timer = this.settings.durationSec;
+    this.phaseTimer = 0;
+    this.overtime = false;
+    this.scores = { blue: 0, red: 0 };
+    this.winner = null;
+    this.lastGoalInfo = null;
+    this.entities = new Map();
+    this.ball = this.createBall();
+    this.pads = this.buildPads();
+    this.events = [];
+    this.tickCount = 0;
+    this.lastCountdownDigit = 0;
+
+    // Goal Replay state
+    this.replayBuffer = [];
+    this.replayFrames = [];
+    this.replayCursor = 0;
+    this.replayGoalFrameIndex = 0;
+    this.replayGoalTriggered = false;
+    this.skipVotes = new Set();
+  }
+
+  buildPads() {
+    return this.arena.boostPadPositions.map((pos, idx) => ({
+      id: idx,
+      x: pos.x,
+      z: pos.z,
+      active: true,
+      respawnTimer: 0
+    }));
+  }
+
+  applyArenaFromSettings() {
+    this.arena = computeArenaConfig(this.settings.mapSize, this.settings.goalSize);
+    this.pads = this.buildPads();
+  }
+
+  createBall() {
+    return {
+      x: 0,
+      y: 3.5,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      lastTouchedBy: null,
+      lastTouchedName: null,
+      lastTouchedTeam: null
+    };
+  }
+
+  addClient(client, preferredTeam = null) {
+    let team = preferredTeam;
+    if (!team) {
+      let blueCount = 0;
+      let redCount = 0;
+      for (const c of this.clients.values()) {
+        if (c.team === 'blue') blueCount++;
+        else if (c.team === 'red') redCount++;
+      }
+      team = blueCount <= redCount ? 'blue' : 'red';
+    }
+    client.roomCode = this.code;
+    client.team = team;
+    client.input = { moveX: 0, moveZ: 0, sprint: false, jumpSeq: 0 };
+    this.clients.set(client.id, client);
+
+    if (this.phase !== 'lobby' && this.phase !== 'match_end' && (team === 'blue' || team === 'red')) {
+      this.spawnEntityForMember(client.id, client.name, team, false, client.cosmetic, 0, 0, client.goalAnthem, client.goalCelebration);
+    }
+
+    this.broadcastLobbyState();
+  }
+
+  removeClient(clientId) {
+    const client = this.clients.get(clientId);
+    if (!client) return;
+    client.roomCode = null;
+    this.clients.delete(clientId);
+    this.entities.delete(clientId);
+    this.skipVotes.delete(clientId);
+
+    if (this.clients.size === 0) {
+      rooms.delete(this.code);
+      return;
+    }
+
+    if (this.hostId === clientId) {
+      const nextHost = this.clients.values().next().value;
+      this.hostId = nextHost.id;
+      this.addSystemChat(`${nextHost.name} yeni lobi lideri oldu.`);
+    }
+
+    if (this.phase === 'goal_replay' && this.skipVotes.size >= this.getRequiredSkipVotes()) {
+      this.finishReplay();
+    }
+
+    this.broadcastLobbyState();
+  }
+
+  addSystemChat(text) {
+    const msg = { id: Date.now() + Math.random(), sender: 'Sistem', team: 'system', text };
+    this.chatLog.push(msg);
+    if (this.chatLog.length > 30) this.chatLog.shift();
+    this.broadcast({ type: 'chat', message: msg });
+  }
+
+  addPlayerChat(client, text) {
+    const clean = String(text || '').trim().slice(0, 120);
+    if (!clean) return;
+    const msg = {
+      id: Date.now() + Math.random(),
+      senderId: client.id,
+      sender: client.name,
+      team: client.team,
+      text: clean
+    };
+    this.chatLog.push(msg);
+    if (this.chatLog.length > 30) this.chatLog.shift();
+    this.broadcast({ type: 'chat', message: msg });
+  }
+
+  getLobbyPayload() {
+    const players = [];
+    for (const c of this.clients.values()) {
+      players.push({
+        id: c.id,
+        name: c.name,
+        team: c.team,
+        cosmetic: c.cosmetic,
+        goalAnthem: c.goalAnthem,
+        isHost: c.id === this.hostId
+      });
+    }
+    return {
+      type: 'lobby_state',
+      code: this.code,
+      hostId: this.hostId,
+      phase: this.phase,
+      settings: this.settings,
+      players,
+      chatLog: this.chatLog
+    };
+  }
+
+  broadcast(payload) {
+    const serialized = JSON.stringify(payload);
+    for (const c of this.clients.values()) {
+      if (c.ws && c.ws.readyState === 1) {
+        c.ws.send(serialized);
+      }
+    }
+  }
+
+  broadcastLobbyState() {
+    this.broadcast(this.getLobbyPayload());
+  }
+
+  getSpawnPoint(team, slotIndex) {
+    const side = team === 'blue' ? -1 : 1;
+    const scaleX = this.arena.halfWidth / 32;
+    const scaleZ = this.arena.halfLength / 48;
+    const offsets = [
+      { x: 0, z: Math.round(18 * scaleZ) },
+      { x: -Math.round(9 * scaleX), z: Math.round(27 * scaleZ) },
+      { x: Math.round(9 * scaleX), z: Math.round(27 * scaleZ) },
+      { x: -Math.round(15 * scaleX), z: Math.round(35 * scaleZ) },
+      { x: Math.round(15 * scaleX), z: Math.round(35 * scaleZ) }
+    ];
+    const spot = offsets[slotIndex % offsets.length];
+    return {
+      x: spot.x * (team === 'blue' ? 1 : -1),
+      y: 0,
+      z: side * spot.z,
+      yaw: team === 'blue' ? 0 : Math.PI
+    };
+  }
+
+  spawnEntityForMember(id, name, team, isBot, cosmetic, slotIndex, roleIndex = 0, goalAnthem = 'askin_olayim', goalCelebration = 'siuu') {
+    const sp = this.getSpawnPoint(team, slotIndex);
+    const prev = this.entities.get(id);
+    this.entities.set(id, {
+      id,
+      name,
+      team,
+      isBot,
+      roleIndex,
+      cosmetic,
+      goalAnthem: sanitizeGoalAnthem(goalAnthem),
+      goalCelebration: sanitizeGoalCelebration(goalCelebration),
+      celebrationType: null,
+      celebrationTime: 0,
+      x: sp.x,
+      y: sp.y,
+      z: sp.z,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: sp.yaw,
+      stamina: PLAYER.maxStamina,
+      staminaRegenWait: 0,
+      sprinting: false,
+      sliding: false,
+      grounded: true,
+      coyoteTimer: PLAYER.coyoteTime,
+      jumpBufferTimer: 0,
+      canAirDash: false,
+      usedAirDash: false,
+      wallResetCooldown: 0,
+      dashTimer: 0,
+      dashDirX: 0,
+      dashDirZ: 1,
+      lastJumpSeq: prev ? prev.lastJumpSeq : 0,
+      botJumpSeq: 0,
+      botDashCooldown: 0,
+      goals: prev ? prev.goals : 0,
+      touches: prev ? prev.touches : 0
+    });
+  }
+
+  startMatch() {
+    this.applyArenaFromSettings();
+    this.scores = { blue: 0, red: 0 };
+    this.timer = this.settings.durationSec;
+    this.overtime = false;
+    this.winner = null;
+    this.lastGoalInfo = null;
+    this.entities.clear();
+
+    const blueHumans = [];
+    const redHumans = [];
+    for (const c of this.clients.values()) {
+      c.input = { moveX: 0, moveZ: 0, sprint: false, jumpSeq: c.input?.jumpSeq || 0 };
+      if (c.team === 'blue') blueHumans.push(c);
+      else if (c.team === 'red') redHumans.push(c);
+    }
+
+    if (blueHumans.length === 0 && redHumans.length === 0) {
+      const host = this.clients.get(this.hostId);
+      if (host) {
+        host.team = 'blue';
+        blueHumans.push(host);
+      }
+    }
+
+    const targetPerTeam =
+      this.settings.botFill === '1v1'
+        ? 1
+        : this.settings.botFill === '2v2'
+          ? 2
+          : this.settings.botFill === '3v3'
+            ? 3
+            : 0;
+
+    let botNameIdx = 0;
+    const breadIds = COSMETICS.breadStyles.map((b) => b.id);
+    const toppingIds = COSMETICS.toppings.map((t) => t.id);
+    const playableAnthems = getGoalAnthems().filter((a) => a.url);
+    const celebChoices = ['siuu', 'halay', 'takla'];
+
+    const setupTeam = (humans, team) => {
+      let slot = 0;
+      for (const h of humans) {
+        this.spawnEntityForMember(h.id, h.name, team, false, h.cosmetic, slot, slot, h.goalAnthem, h.goalCelebration);
+        const ent = this.entities.get(h.id);
+        ent.lastJumpSeq = h.input.jumpSeq;
+        slot++;
+      }
+      const botsNeeded = Math.max(0, targetPerTeam - humans.length);
+      for (let i = 0; i < botsNeeded; i++) {
+        const botId = `bot_${team}_${i + 1}`;
+        const botName = BOT_NAMES[botNameIdx % BOT_NAMES.length];
+        const cosmetic = {
+          bread: breadIds[botNameIdx % breadIds.length],
+          topping: toppingIds[(botNameIdx + 1) % toppingIds.length]
+        };
+        const botAnthem = playableAnthems[botNameIdx % playableAnthems.length]?.id || 'askin_olayim';
+        const botCeleb = celebChoices[botNameIdx % celebChoices.length];
+        botNameIdx++;
+        this.spawnEntityForMember(botId, botName, team, true, cosmetic, slot, i, botAnthem, botCeleb);
+        slot++;
+      }
+    };
+
+    setupTeam(blueHumans, 'blue');
+    setupTeam(redHumans, 'red');
+
+    this.resetForKickoff();
+    this.broadcastLobbyState();
+    this.broadcast({ type: 'match_started' });
+  }
+
+  resetForKickoff() {
+    this.phase = 'countdown';
+    this.phaseTimer = 3.0;
+    this.lastCountdownDigit = 4;
+    this.ball = this.createBall();
+    this.replayBuffer = [];
+    this.replayFrames = [];
+    this.replayCursor = 0;
+    this.replayGoalFrameIndex = 0;
+    this.replayGoalTriggered = false;
+    this.skipVotes.clear();
+
+    for (const pad of this.pads) {
+      pad.active = true;
+      pad.respawnTimer = 0;
+    }
+
+    let blueSlot = 0;
+    let redSlot = 0;
+    for (const ent of this.entities.values()) {
+      const slot = ent.team === 'blue' ? blueSlot++ : redSlot++;
+      const sp = this.getSpawnPoint(ent.team, slot);
+      ent.x = sp.x;
+      ent.y = 0;
+      ent.z = sp.z;
+      ent.vx = 0;
+      ent.vy = 0;
+      ent.vz = 0;
+      ent.yaw = sp.yaw;
+      ent.stamina = PLAYER.maxStamina;
+      ent.staminaRegenWait = 0;
+      ent.sprinting = false;
+      ent.sliding = false;
+      ent.grounded = true;
+      ent.coyoteTimer = PLAYER.coyoteTime;
+      ent.jumpBufferTimer = 0;
+      ent.canAirDash = false;
+      ent.usedAirDash = false;
+      ent.wallResetCooldown = 0;
+      ent.dashTimer = 0;
+      ent.celebrationType = null;
+      ent.celebrationTime = 0;
+    }
+  }
+
+  returnToLobby() {
+    this.phase = 'lobby';
+    this.entities.clear();
+    this.events.length = 0;
+    this.replayBuffer = [];
+    this.replayFrames = [];
+    this.skipVotes.clear();
+    this.broadcastLobbyState();
+  }
+
+  getRequiredSkipVotes() {
+    return Math.min(4, Math.max(1, this.clients.size));
+  }
+
+  recordReplayFrame() {
+    const players = [];
+    for (const p of this.entities.values()) {
+      players.push({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        isBot: p.isBot,
+        cosmetic: p.cosmetic,
+        x: Math.round(p.x * 100) / 100,
+        y: Math.round(p.y * 100) / 100,
+        z: Math.round(p.z * 100) / 100,
+        vx: Math.round(p.vx * 100) / 100,
+        vy: Math.round(p.vy * 100) / 100,
+        vz: Math.round(p.vz * 100) / 100,
+        yaw: Math.round(p.yaw * 1000) / 1000,
+        stamina: Math.round(p.stamina * 10) / 10,
+        sprinting: p.sprinting,
+        sliding: p.sliding,
+        grounded: p.grounded,
+        canAirDash: p.canAirDash,
+        dashTimer: Math.round(p.dashTimer * 1000) / 1000,
+        dashDirX: Math.round(p.dashDirX * 1000) / 1000,
+        dashDirZ: Math.round(p.dashDirZ * 1000) / 1000,
+        celebrating: p.celebrationType || null,
+        celebrationTime: Math.round((p.celebrationTime || 0) * 1000) / 1000,
+        goals: p.goals
+      });
+    }
+    this.replayBuffer.push({
+      ball: {
+        x: Math.round(this.ball.x * 100) / 100,
+        y: Math.round(this.ball.y * 100) / 100,
+        z: Math.round(this.ball.z * 100) / 100,
+        vx: Math.round(this.ball.vx * 100) / 100,
+        vy: Math.round(this.ball.vy * 100) / 100,
+        vz: Math.round(this.ball.vz * 100) / 100
+      },
+      players
+    });
+    if (this.replayBuffer.length > 200) {
+      this.replayBuffer.shift();
+      if (this.replayGoalFrameIndex > 0) this.replayGoalFrameIndex--;
+    }
+  }
+
+  startGoalReplay() {
+    const maxFrames = 155;
+    const sliceStart = Math.max(0, this.replayBuffer.length - maxFrames);
+    this.replayFrames = this.replayBuffer.slice(sliceStart);
+    this.replayGoalFrameIndex = Math.max(0, this.replayGoalFrameIndex - sliceStart);
+    this.replayCursor = 0;
+    this.replayGoalTriggered = false;
+    this.skipVotes.clear();
+    if (this.replayFrames.length < 4) {
+      this.finishReplay();
+      return;
+    }
+    this.phase = 'goal_replay';
+  }
+
+  finishReplay() {
+    this.replayFrames = [];
+    this.skipVotes.clear();
+    const hitScoreLimit =
+      this.settings.scoreLimit > 0 &&
+      (this.scores.blue >= this.settings.scoreLimit ||
+        this.scores.red >= this.settings.scoreLimit);
+    if (this.overtime || hitScoreLimit) {
+      this.finishMatch();
+    } else {
+      this.resetForKickoff();
+    }
+  }
+
+  computeBotInput(bot, dt) {
+    bot.botDashCooldown = Math.max(0, bot.botDashCooldown - dt);
+
+    const ball = this.ball;
+    const attackDir = bot.team === 'blue' ? 1 : -1;
+    const enemyGoalZ = attackDir * this.arena.halfLength;
+    const ownGoalZ = -attackDir * this.arena.halfLength;
+
+    const gToBallX = ball.x;
+    const gToBallZ = ball.z - enemyGoalZ;
+    const gDist = Math.hypot(gToBallX, gToBallZ) || 1;
+    const behindX = ball.x + (gToBallX / gDist) * 3.2;
+    const behindZ = ball.z + (gToBallZ / gDist) * 3.2;
+
+    let targetX = behindX;
+    let targetZ = behindZ;
+
+    const isDefender = bot.roleIndex > 0;
+    const ballInEnemyHalf = ball.z * attackDir > 6;
+    if (isDefender && ballInEnemyHalf) {
+      targetX = ball.x * 0.45;
+      targetZ = ownGoalZ * 0.45;
+    }
+
+    targetX = Math.max(-this.arena.halfWidth + 3, Math.min(this.arena.halfWidth - 3, targetX));
+    targetZ = Math.max(-this.arena.halfLength + 3, Math.min(this.arena.halfLength - 3, targetZ));
+
+    const dxBall = ball.x - bot.x;
+    const dzBall = ball.z - bot.z;
+    const distToBall = Math.hypot(dxBall, dzBall);
+
+    const isBehindBall = (ball.z - bot.z) * attackDir > -1.0;
+    let dirX = targetX - bot.x;
+    let dirZ = targetZ - bot.z;
+    if (isBehindBall && distToBall < 11) {
+      dirX = dxBall;
+      dirZ = dzBall;
+    }
+
+    const len = Math.hypot(dirX, dirZ);
+    const moveX = len > 0.3 ? dirX / len : 0;
+    const moveZ = len > 0.3 ? dirZ / len : 0;
+
+    const sprint = len > 11 && bot.stamina > 25;
+
+    if (isBehindBall && distToBall < 7.5 && bot.botDashCooldown <= 0) {
+      if (bot.grounded && (ball.y > 2.4 || distToBall < 5.4)) {
+        bot.botJumpSeq++;
+        bot.botDashCooldown = 0.22;
+      } else if (!bot.grounded && bot.canAirDash && distToBall < 6.2) {
+        bot.botJumpSeq++;
+        bot.botDashCooldown = 1.6;
+      }
+    }
+
+    return {
+      moveX,
+      moveZ,
+      sprint,
+      jumpSeq: bot.botJumpSeq
+    };
+  }
+
+  step(dt) {
+    if (this.phase === 'lobby' || this.phase === 'match_end') return;
+    this.tickCount++;
+
+    if (this.phase === 'countdown') {
+      this.phaseTimer -= dt;
+      const digit = Math.ceil(this.phaseTimer);
+      if (digit < this.lastCountdownDigit && digit > 0) {
+        this.lastCountdownDigit = digit;
+        this.events.push({ type: 'countdown', value: digit });
+      }
+      if (this.phaseTimer <= 0) {
+        this.phase = 'playing';
+        this.events.push({ type: 'countdown', value: 0 });
+      }
+      return;
+    }
+
+    if (this.phase === 'goal_celebration') {
+      this.phaseTimer -= dt;
+      this.stepPhysics(dt, true);
+      if (this.tickCount % 2 === 0) this.recordReplayFrame();
+      if (this.phaseTimer <= 0) {
+        this.startGoalReplay();
+      }
+      return;
+    }
+
+    if (this.phase === 'goal_replay') {
+      const distToGoalFrame = this.replayCursor - this.replayGoalFrameIndex;
+      const inSlowMo = distToGoalFrame >= -18 && distToGoalFrame <= 14;
+      const playbackSpeed = inSlowMo ? 0.45 : 0.95;
+      this.replayCursor += 30 * playbackSpeed * dt;
+
+      if (!this.replayGoalTriggered && this.replayCursor >= this.replayGoalFrameIndex) {
+        this.replayGoalTriggered = true;
+        if (this.lastGoalInfo) {
+          this.events.push({
+            type: 'replay_goal_impact',
+            scoringTeam: this.lastGoalInfo.scoringTeam,
+            x: this.lastGoalInfo.goalPos.x,
+            y: this.lastGoalInfo.goalPos.y,
+            z: this.lastGoalInfo.goalPos.z
+          });
+        }
+      }
+
+      if (this.replayCursor >= this.replayFrames.length - 1) {
+        this.finishReplay();
+      }
+      return;
+    }
+
+    if (!this.overtime) {
+      this.timer -= dt;
+      if (this.timer <= 0) {
+        this.timer = 0;
+        if (this.scores.blue === this.scores.red) {
+          this.overtime = true;
+          this.events.push({ type: 'overtime' });
+        } else {
+          this.finishMatch();
+          return;
+        }
+      }
+    } else {
+      this.timer += dt;
+    }
+
+    this.stepPhysics(dt, false);
+    if (this.tickCount % 2 === 0) this.recordReplayFrame();
+    this.checkGoal();
+  }
+
+  finishMatch() {
+    this.phase = 'match_end';
+    if (this.scores.blue > this.scores.red) this.winner = 'blue';
+    else if (this.scores.red > this.scores.blue) this.winner = 'red';
+    else this.winner = 'draw';
+
+    const stats = [];
+    for (const ent of this.entities.values()) {
+      stats.push({
+        id: ent.id,
+        name: ent.name,
+        team: ent.team,
+        isBot: ent.isBot,
+        goals: ent.goals,
+        touches: ent.touches
+      });
+    }
+    stats.sort((a, b) => b.goals - a.goals || b.touches - a.touches);
+
+    this.events.push({ type: 'match_end', winner: this.winner });
+    this.broadcast({
+      type: 'match_end',
+      winner: this.winner,
+      scores: this.scores,
+      stats
+    });
+    this.broadcastLobbyState();
+  }
+
+  stepPhysics(dt, isCelebration) {
+    // 1. Update boost pads
+    for (const pad of this.pads) {
+      if (!pad.active) {
+        pad.respawnTimer -= dt;
+        if (pad.respawnTimer <= 0) {
+          pad.active = true;
+          pad.respawnTimer = 0;
+        }
+      }
+    }
+
+    // 2. Step players & bots
+    const entityList = Array.from(this.entities.values());
+    for (const p of entityList) {
+      if (isCelebration && p.celebrationType) {
+        p.celebrationTime = (p.celebrationTime || 0) + dt;
+        continue;
+      }
+      let input;
+      if (p.isBot) {
+        input = isCelebration
+          ? { moveX: 0, moveZ: 0, sprint: false, jumpSeq: p.botJumpSeq }
+          : this.computeBotInput(p, dt);
+      } else {
+        const client = this.clients.get(p.id);
+        input = client ? client.input : { moveX: 0, moveZ: 0, sprint: false, jumpSeq: p.lastJumpSeq };
+      }
+
+      let moveX = Number(input.moveX) || 0;
+      let moveZ = Number(input.moveZ) || 0;
+      const mag = Math.hypot(moveX, moveZ);
+      if (mag > 1) {
+        moveX /= mag;
+        moveZ /= mag;
+      }
+      const clampedMag = Math.min(1, mag);
+
+      // Edge-triggered jumpSeq -> jump buffer
+      if ((Number(input.jumpSeq) || 0) > p.lastJumpSeq) {
+        p.lastJumpSeq = Number(input.jumpSeq);
+        p.jumpBufferTimer = PLAYER.jumpBufferTime;
+      } else if (p.jumpBufferTimer > 0) {
+        p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+      }
+
+      if (p.wallResetCooldown > 0) {
+        p.wallResetCooldown = Math.max(0, p.wallResetCooldown - dt);
+      }
+
+      // Coyote timer & wall-launch air-dash availability
+      if (p.grounded) {
+        p.coyoteTimer = PLAYER.coyoteTime;
+      } else {
+        p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+        if (!p.usedAirDash && p.y > 0.35) {
+          p.canAirDash = true;
+        }
+      }
+
+      // 1st Space: Ground Jump
+      if (p.jumpBufferTimer > 0 && (p.grounded || p.coyoteTimer > 0) && p.y < 1.2) {
+        p.vy = PLAYER.jumpVelocity;
+        p.grounded = false;
+        p.coyoteTimer = 0;
+        p.jumpBufferTimer = 0;
+        p.canAirDash = true;
+        p.usedAirDash = false;
+        this.events.push({ type: 'jump', id: p.id, x: p.x, y: p.y, z: p.z });
+      }
+      // 2nd Space (or Space after launching up off curved wall): Directional Air-Dash!
+      else if (p.jumpBufferTimer > 0 && p.canAirDash && (!p.grounded || p.y >= 1.2)) {
+        p.canAirDash = false;
+        p.usedAirDash = true;
+        p.grounded = false;
+        p.coyoteTimer = 0;
+        p.jumpBufferTimer = 0;
+
+        let dx;
+        let dz;
+        if (clampedMag > 0.1) {
+          dx = moveX / clampedMag;
+          dz = moveZ / clampedMag;
+        } else {
+          dx = Math.sin(p.yaw);
+          dz = Math.cos(p.yaw);
+        }
+
+        p.vx = dx * PLAYER.airDashSpeed;
+        p.vz = dz * PLAYER.airDashSpeed;
+        p.vy = Math.max(p.vy * 0.35 + 6.5, PLAYER.airDashUpVelocity);
+        p.dashTimer = PLAYER.airDashDuration;
+        p.dashDirX = dx;
+        p.dashDirZ = dz;
+        p.yaw = Math.atan2(dx, dz);
+
+        this.events.push({
+          type: 'air_dash',
+          id: p.id,
+          x: p.x,
+          y: p.y + 1.0,
+          z: p.z,
+          dx,
+          dz
+        });
+      }
+
+      // Sprint (Shift)
+      const wantsSprint = Boolean(input.sprint) && clampedMag > 0.05;
+      if (wantsSprint && (p.sprinting ? p.stamina > 0 : p.stamina >= PLAYER.staminaMinToStart)) {
+        p.sprinting = true;
+        p.stamina = Math.max(0, p.stamina - PLAYER.staminaDrain * dt);
+        p.staminaRegenWait = PLAYER.staminaRegenDelay;
+        if (p.stamina <= 0) p.sprinting = false;
+      } else {
+        p.sprinting = false;
+        if (p.staminaRegenWait > 0) {
+          p.staminaRegenWait = Math.max(0, p.staminaRegenWait - dt);
+        } else if (p.stamina < PLAYER.maxStamina) {
+          p.stamina = Math.min(PLAYER.maxStamina, p.stamina + PLAYER.staminaRegen * dt);
+        }
+      }
+
+      // Horizontal movement (Buttery sliding & carving on melted butter!)
+      if (p.dashTimer > 0) {
+        p.dashTimer = Math.max(0, p.dashTimer - dt);
+        const drag = Math.pow(0.985, dt * 60);
+        p.vx *= drag;
+        p.vz *= drag;
+        p.sliding = false;
+      } else {
+        const targetSpeed = p.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+        const speedXZ = Math.hypot(p.vx, p.vz);
+
+        if (p.grounded) {
+          if (clampedMag > 0.05) {
+            const targetVx = moveX * targetSpeed;
+            const targetVz = moveZ * targetSpeed;
+            let accel = p.sprinting ? PLAYER.sprintAccel : PLAYER.groundAccel;
+            const velDotMove = speedXZ > 0.5 ? (p.vx * moveX + p.vz * moveZ) / (speedXZ * clampedMag) : 1;
+            if (velDotMove < 0) accel *= 1.35;
+
+            const maxDelta = accel * dt;
+            const dvx = targetVx - p.vx;
+            const dvz = targetVz - p.vz;
+            const dvLen = Math.hypot(dvx, dvz);
+            if (dvLen <= maxDelta) {
+              p.vx = targetVx;
+              p.vz = targetVz;
+            } else if (dvLen > 0) {
+              p.vx += (dvx / dvLen) * maxDelta;
+              p.vz += (dvz / dvLen) * maxDelta;
+            }
+
+            p.sliding = speedXZ > 7 && velDotMove < 0.88;
+          } else {
+            const glide = Math.pow(PLAYER.butterCoastDrag, dt * 60);
+            p.vx *= glide;
+            p.vz *= glide;
+            if (Math.hypot(p.vx, p.vz) < 0.15) {
+              p.vx = 0;
+              p.vz = 0;
+            }
+            p.sliding = speedXZ > 7;
+          }
+        } else {
+          const targetVx = moveX * targetSpeed;
+          const targetVz = moveZ * targetSpeed;
+          const maxDelta = PLAYER.airAccel * dt;
+          const dvx = targetVx - p.vx;
+          const dvz = targetVz - p.vz;
+          const dvLen = Math.hypot(dvx, dvz);
+          if (dvLen <= maxDelta) {
+            p.vx = targetVx;
+            p.vz = targetVz;
+          } else if (dvLen > 0) {
+            p.vx += (dvx / dvLen) * maxDelta;
+            p.vz += (dvz / dvLen) * maxDelta;
+          }
+          p.sliding = false;
+        }
+
+        if (clampedMag > 0.08) {
+          const desiredYaw = Math.atan2(moveX, moveZ);
+          p.yaw = lerpAngle(p.yaw, desiredYaw, p.grounded ? 12 * dt : 7 * dt);
+        }
+      }
+
+      // Gravity & integrate
+      p.vy -= PLAYER.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+
+      // Ground check
+      if (p.y <= 0) {
+        p.y = 0;
+        if (p.vy < 0) p.vy = 0;
+        p.grounded = true;
+        p.canAirDash = false;
+        p.usedAirDash = false;
+      } else {
+        p.grounded = false;
+      }
+
+      // Ceiling
+      if (p.y + PLAYER.height > this.arena.height) {
+        p.y = this.arena.height - PLAYER.height;
+        if (p.vy > 0) p.vy = 0;
+      }
+
+      // Arena walls & beveled corners
+      this.resolveArenaBounds(p, PLAYER.radius, PLAYER.height, 0.25, false);
+
+      // Boost pad pickup
+      for (const pad of this.pads) {
+        if (!pad.active) continue;
+        const dx = p.x - pad.x;
+        const dz = p.z - pad.z;
+        if (p.y < 2.2 && dx * dx + dz * dz < (PLAYER.radius + BOOST_PADS.radius) ** 2) {
+          pad.active = false;
+          pad.respawnTimer = BOOST_PADS.respawnTime;
+          p.stamina = Math.min(PLAYER.maxStamina, p.stamina + BOOST_PADS.staminaRestore);
+          this.events.push({ type: 'boost_pickup', id: p.id, padId: pad.id, x: pad.x, z: pad.z });
+        }
+      }
+    }
+
+    // 3. Player-vs-Player bumps
+    for (let i = 0; i < entityList.length; i++) {
+      for (let j = i + 1; j < entityList.length; j++) {
+        const a = entityList[i];
+        const b = entityList[j];
+        const dy = Math.abs(a.y - b.y);
+        if (dy > PLAYER.height * 0.9) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = PLAYER.radius * 2;
+        if (dist > 0.001 && dist < minDist) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = (minDist - dist) * 0.5;
+          a.x -= nx * overlap;
+          a.z -= nz * overlap;
+          b.x += nx * overlap;
+          b.z += nz * overlap;
+
+          const rvx = b.vx - a.vx;
+          const rvz = b.vz - a.vz;
+          const relNormal = rvx * nx + rvz * nz;
+          if (relNormal < 0) {
+            const impulse = -relNormal * 0.75;
+            const aDashBonus = a.dashTimer > 0 ? 10 : 0;
+            const bDashBonus = b.dashTimer > 0 ? 10 : 0;
+            a.vx -= nx * (impulse + bDashBonus);
+            a.vz -= nz * (impulse + bDashBonus);
+            b.vx += nx * (impulse + aDashBonus);
+            b.vz += nz * (impulse + aDashBonus);
+          }
+        }
+      }
+    }
+
+    // 4. Step Kaşar Cheese Ball
+    const ball = this.ball;
+    ball.vy -= BALL.gravity * dt;
+    ball.x += ball.vx * dt;
+    ball.y += ball.vy * dt;
+    ball.z += ball.vz * dt;
+
+    if (ball.y <= BALL.radius) {
+      ball.y = BALL.radius;
+      if (ball.vy < -5.5) {
+        this.events.push({ type: 'ball_bounce', x: ball.x, z: ball.z, intensity: Math.min(1, Math.abs(ball.vy) / 18) });
+      }
+      if (ball.vy < -BALL.bounceStopVy) {
+        ball.vy = -ball.vy * BALL.groundBounce;
+      } else {
+        ball.vy = 0;
+      }
+      const gDrag = Math.pow(BALL.groundDrag, dt * 60);
+      ball.vx *= gDrag;
+      ball.vz *= gDrag;
+
+      const hSpeed = Math.hypot(ball.vx, ball.vz);
+      if (hSpeed > 0) {
+        const nextSpeed = Math.max(0, hSpeed - BALL.rollingDecel * dt);
+        if (nextSpeed < BALL.stopSpeed) {
+          ball.vx = 0;
+          ball.vz = 0;
+        } else {
+          const ratio = nextSpeed / hSpeed;
+          ball.vx *= ratio;
+          ball.vz *= ratio;
+        }
+      }
+    } else {
+      const aDrag = Math.pow(BALL.airDrag, dt * 60);
+      ball.vx *= aDrag;
+      ball.vz *= aDrag;
+    }
+
+    if (ball.y > this.arena.height - BALL.radius) {
+      ball.y = this.arena.height - BALL.radius;
+      if (ball.vy > 0) ball.vy = -ball.vy * BALL.wallBounce;
+    }
+
+    this.resolveArenaBounds(ball, BALL.radius, BALL.radius * 2, BALL.wallBounce, true);
+
+    // 5. Player-vs-Ball collisions
+    if (!isCelebration) {
+      for (const p of entityList) {
+        const pcx = p.x;
+        const pcy = p.y + 1.15;
+        const pcz = p.z;
+
+        const dx = ball.x - pcx;
+        const dy = ball.y - pcy;
+        const dz = ball.z - pcz;
+        const dist = Math.hypot(dx, dy, dz);
+        const minDist = PLAYER.radius + BALL.radius;
+
+        if (dist > 0.001 && dist < minDist) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const nz = dz / dist;
+          const overlap = minDist - dist;
+
+          ball.x += nx * overlap;
+          ball.y = Math.max(BALL.radius, ball.y + ny * overlap);
+          ball.z += nz * overlap;
+
+          const playerSpeed = Math.hypot(p.vx, p.vy, p.vz);
+          const isPowerDash = p.dashTimer > 0;
+          const multiplier = isPowerDash ? 1.48 : p.sprinting ? 1.22 : 1.0;
+
+          const baseKick = Math.max(10.5, playerSpeed * 1.12) * multiplier;
+          const relVx = ball.vx - p.vx;
+          const relVy = ball.vy - p.vy;
+          const relVz = ball.vz - p.vz;
+          const approach = relVx * nx + relVy * ny + relVz * nz;
+
+          if (approach < 4) {
+            const kickX = nx * baseKick + p.vx * 0.42;
+            const kickZ = nz * baseKick + p.vz * 0.42;
+            let kickY = Math.max(ny * baseKick * 0.55, isPowerDash ? 8.0 : 2.2);
+            if (!p.grounded) kickY += 2.2;
+
+            ball.vx = kickX;
+            ball.vy = Math.min(24, kickY);
+            ball.vz = kickZ;
+
+            const bSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
+            if (bSpeed > BALL.maxSpeed) {
+              const scale = BALL.maxSpeed / bSpeed;
+              ball.vx *= scale;
+              ball.vy *= scale;
+              ball.vz *= scale;
+            }
+
+            ball.lastTouchedBy = p.id;
+            ball.lastTouchedName = p.name;
+            ball.lastTouchedTeam = p.team;
+            p.touches++;
+
+            this.events.push({
+              type: isPowerDash ? 'power_hit' : 'ball_hit',
+              id: p.id,
+              x: ball.x,
+              y: ball.y,
+              z: ball.z,
+              intensity: Math.min(1, bSpeed / 38)
+            });
+          }
+        }
+      }
+    }
+  }
+
+  resolveArenaBounds(body, radius, height, bounce, isBall) {
+    const hw = this.arena.halfWidth;
+    const hl = this.arena.halfLength;
+    const cr = this.arena.cornerRadius;
+    const gw = this.arena.goalHalfWidth;
+    const gh = this.arena.goalHeight;
+    const gd = this.arena.goalDepth;
+    const rBot = this.arena.wallCurveBottom;
+    const rTop = this.arena.wallCurveTop;
+
+    const bodyBottom = isBall ? body.y - radius : body.y;
+    const bodyTop = isBall ? body.y + radius : body.y + height;
+    const centerY = isBall ? body.y : body.y + radius;
+
+    // 1. Goal mouth cavity exemption
+    const inGoalMouthX = Math.abs(body.x) < gw - radius * 0.4;
+    const inGoalMouthY = bodyBottom < gh && bodyTop <= gh + 0.5;
+    const nearEndWall = Math.abs(body.z) > hl - rBot - 1.5;
+
+    if (inGoalMouthX && inGoalMouthY && nearEndWall) {
+      const signZ = body.z >= 0 ? 1 : -1;
+      const maxZ = hl + gd - radius;
+      if (Math.abs(body.z) > maxZ) {
+        body.z = signZ * maxZ;
+        if (body.vz * signZ > 0) body.vz = -body.vz * bounce;
+      }
+      if (Math.abs(body.x) > gw - radius) {
+        const sx = body.x >= 0 ? 1 : -1;
+        body.x = sx * (gw - radius);
+        if (body.vx * sx > 0) body.vx = -body.vx * bounce;
+      }
+      if (isBall && body.y > gh - radius) {
+        body.y = gh - radius;
+        if (body.vy > 0) body.vy = -body.vy * bounce;
+      }
+      return;
+    }
+
+    // 2. Goalpost clang check
+    if (isBall && Math.abs(body.z) > hl - radius * 1.1) {
+      const nearPost = Math.abs(Math.abs(body.x) - gw) < radius * 1.35 && bodyBottom < gh + radius;
+      if (nearPost && Math.abs(body.vz) > 8) {
+        this.events.push({ type: 'post_clang', x: body.x, y: body.y, z: body.z });
+      }
+    }
+
+    // 3. Exact Rounded-Rectangle XZ Signed Distance & Outward Normal
+    const innerW = hw - cr;
+    const innerL = hl - cr;
+    const sx = body.x >= 0 ? 1 : -1;
+    const sz = body.z >= 0 ? 1 : -1;
+    const qx = Math.abs(body.x) - innerW;
+    const qz = Math.abs(body.z) - innerL;
+
+    let distFromWall;
+    let wnx = 0;
+    let wnz = 0;
+
+    if (qx > 0 && qz > 0) {
+      const d = Math.hypot(qx, qz) || 0.0001;
+      distFromWall = cr - d;
+      wnx = (sx * qx) / d;
+      wnz = (sz * qz) / d;
+    } else if (qx >= qz) {
+      distFromWall = hw - Math.abs(body.x);
+      wnx = sx;
+      wnz = 0;
+    } else {
+      distFromWall = hl - Math.abs(body.z);
+      wnx = 0;
+      wnz = sz;
+    }
+
+    // 4. Outer perimeter hard safety clamp
+    if (distFromWall < radius) {
+      const push = radius - distFromWall;
+      body.x -= wnx * push;
+      body.z -= wnz * push;
+      const vn = body.vx * wnx + body.vz * wnz;
+      if (vn > 0) {
+        body.vx -= (1 + bounce) * vn * wnx;
+        body.vz -= (1 + bounce) * vn * wnz;
+      }
+      if (!isBall && body.y > 0.45 && (body.wallResetCooldown || 0) <= 0) {
+        body.usedAirDash = false;
+        body.canAirDash = true;
+        body.wallResetCooldown = 0.25;
+      }
+      distFromWall = radius;
+    }
+
+    // 5. Lower Bombeli Banked Curve
+    if (distFromWall < rBot && centerY < rBot) {
+      const du = distFromWall - rBot;
+      const dy = centerY - rBot;
+      const d = Math.hypot(du, dy);
+      const maxD = rBot - radius;
+      if (d > maxD && d > 0.0001) {
+        const nu = -du / d;
+        const ny = -dy / d;
+        const nx = -wnx * nu;
+        const nz = -wnz * nu;
+        const pen = d - maxD;
+
+        body.x += nx * pen;
+        body.y += ny * pen;
+        body.z += nz * pen;
+
+        const vn = body.vx * nx + body.vy * ny + body.vz * nz;
+        if (vn < 0) {
+          const effBounce = isBall ? bounce : 0.12;
+          body.vx -= (1 + effBounce) * vn * nx;
+          body.vy -= (1 + effBounce) * vn * ny;
+          body.vz -= (1 + effBounce) * vn * nz;
+        }
+        if (!isBall) {
+          if (ny > 0.4) {
+            body.grounded = true;
+            body.usedAirDash = false;
+          }
+          if (body.y > 0.45 && (body.wallResetCooldown || 0) <= 0) {
+            body.usedAirDash = false;
+            body.canAirDash = true;
+            body.wallResetCooldown = 0.25;
+          }
+        }
+      }
+    }
+
+    // 6. Upper Bombeli Glass Dome Curve
+    const domeCenterY = this.arena.height - rTop;
+    if (distFromWall < rTop && centerY > domeCenterY) {
+      const du = distFromWall - rTop;
+      const dy = centerY - domeCenterY;
+      const d = Math.hypot(du, dy);
+      const maxD = rTop - radius;
+      if (d > maxD && d > 0.0001) {
+        const nu = -du / d;
+        const ny = -dy / d;
+        const nx = -wnx * nu;
+        const nz = -wnz * nu;
+        const pen = d - maxD;
+
+        body.x += nx * pen;
+        body.y += ny * pen;
+        body.z += nz * pen;
+
+        const vn = body.vx * nx + body.vy * ny + body.vz * nz;
+        if (vn < 0) {
+          const effBounce = isBall ? bounce : 0.2;
+          body.vx -= (1 + effBounce) * vn * nx;
+          body.vy -= (1 + effBounce) * vn * ny;
+          body.vz -= (1 + effBounce) * vn * nz;
+        }
+      }
+    }
+  }
+
+  checkGoal() {
+    const ball = this.ball;
+    const threshold = this.arena.halfLength + BALL.radius * 0.35;
+    if (Math.abs(ball.z) <= threshold) return;
+    if (Math.abs(ball.x) > this.arena.goalHalfWidth || ball.y > this.arena.goalHeight) return;
+
+    const scoringTeam = ball.z > 0 ? 'blue' : 'red';
+    this.scores[scoringTeam]++;
+
+    const isOwnGoal = ball.lastTouchedTeam && ball.lastTouchedTeam !== scoringTeam;
+    if (ball.lastTouchedBy && !isOwnGoal) {
+      const scorer = this.entities.get(ball.lastTouchedBy);
+      if (scorer) scorer.goals++;
+    }
+
+    const speedUnits = Math.hypot(ball.vx, ball.vy, ball.vz);
+    const speedKmh = Math.round(speedUnits * 3.1);
+
+    const scorerEntity = ball.lastTouchedBy ? this.entities.get(ball.lastTouchedBy) : null;
+    const anthemId = scorerEntity ? scorerEntity.goalAnthem : 'askin_olayim';
+    const anthemObj = getGoalAnthems().find((a) => a.id === anthemId);
+    const goalAnthem = anthemObj && anthemObj.url
+      ? { id: anthemObj.id, name: anthemObj.name, url: anthemObj.url }
+      : null;
+
+    const celebPool = ['siuu', 'halay', 'takla'];
+    const rawCeleb = scorerEntity ? scorerEntity.goalCelebration : 'siuu';
+    const chosenCeleb = rawCeleb === 'random'
+      ? celebPool[Math.floor(Math.random() * celebPool.length)]
+      : (celebPool.includes(rawCeleb) ? rawCeleb : 'siuu');
+    const celebObj = GOAL_CELEBRATIONS.find((c) => c.id === chosenCeleb) || GOAL_CELEBRATIONS[0];
+    const celebration = scorerEntity
+      ? { scorerId: scorerEntity.id, type: chosenCeleb, name: celebObj.name }
+      : null;
+
+    this.lastGoalInfo = {
+      scoringTeam,
+      scorerId: ball.lastTouchedBy || null,
+      scorerName: ball.lastTouchedName || (scoringTeam === 'blue' ? 'Mavi Takım' : 'Kırmızı Takım'),
+      isOwnGoal: Boolean(isOwnGoal),
+      speedKmh,
+      goalAnthem,
+      celebration,
+      goalPos: { x: ball.x, y: ball.y, z: ball.z }
+    };
+
+    this.replayGoalFrameIndex = this.replayBuffer.length;
+
+    if (scorerEntity) {
+      scorerEntity.vx = 0;
+      scorerEntity.vy = 0;
+      scorerEntity.vz = 0;
+      scorerEntity.y = 0;
+      scorerEntity.grounded = true;
+      scorerEntity.x = Math.max(-this.arena.halfWidth + 8, Math.min(this.arena.halfWidth - 8, scorerEntity.x));
+      scorerEntity.z = Math.max(-this.arena.halfLength + 9, Math.min(this.arena.halfLength - 9, scorerEntity.z));
+      scorerEntity.yaw = Math.atan2(-scorerEntity.x, -scorerEntity.z);
+      scorerEntity.celebrationType = chosenCeleb;
+      scorerEntity.celebrationTime = 0;
+    }
+
+    for (const p of this.entities.values()) {
+      if (scorerEntity && p.id === scorerEntity.id) continue;
+      const dx = p.x - ball.x;
+      const dy = p.y + 1 - ball.y;
+      const dz = p.z - ball.z;
+      const dist = Math.max(2, Math.hypot(dx, dy, dz));
+      const blast = Math.max(0, 32 - dist * 0.7);
+      p.vx += (dx / dist) * blast;
+      p.vy += Math.max(6, blast * 0.45);
+      p.vz += (dz / dist) * blast;
+      p.grounded = false;
+    }
+
+    this.phase = 'goal_celebration';
+    this.phaseTimer = 2.6;
+    this.events.push({
+      type: 'goal',
+      ...this.lastGoalInfo,
+      x: ball.x,
+      y: ball.y,
+      z: ball.z
+    });
+  }
+
+  broadcastSnapshot() {
+    if (this.phase === 'lobby' || this.phase === 'match_end') return;
+
+    if (this.phase === 'goal_replay' && this.replayFrames.length > 0) {
+      const idx = Math.min(this.replayFrames.length - 1, Math.max(0, Math.floor(this.replayCursor)));
+      const frame = this.replayFrames[idx];
+      const distToGoalFrame = this.replayCursor - this.replayGoalFrameIndex;
+      const slowMo = distToGoalFrame >= -18 && distToGoalFrame <= 14;
+
+      const payload = {
+        type: 'state',
+        phase: 'goal_replay',
+        timer: Math.round(this.timer * 10) / 10,
+        phaseTimer: 0,
+        overtime: this.overtime,
+        scores: this.scores,
+        ball: frame.ball,
+        players: frame.players,
+        pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
+        arenaConfig: { mapSize: this.settings.mapSize, goalSize: this.settings.goalSize },
+        replay: {
+          progress: Math.min(1, this.replayCursor / Math.max(1, this.replayFrames.length - 1)),
+          slowMo,
+          scorerId: this.lastGoalInfo?.scorerId || null,
+          goalInfo: this.lastGoalInfo,
+          goalPos: this.lastGoalInfo?.goalPos || { x: 0, y: 3, z: 0 },
+          skipCount: this.skipVotes.size,
+          skipRequired: this.getRequiredSkipVotes(),
+          skippedIds: Array.from(this.skipVotes)
+        },
+        events: this.events
+      };
+
+      this.broadcast(payload);
+      this.events = [];
+      return;
+    }
+
+    const players = [];
+    for (const p of this.entities.values()) {
+      players.push({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        isBot: p.isBot,
+        cosmetic: p.cosmetic,
+        x: Math.round(p.x * 100) / 100,
+        y: Math.round(p.y * 100) / 100,
+        z: Math.round(p.z * 100) / 100,
+        vx: Math.round(p.vx * 100) / 100,
+        vy: Math.round(p.vy * 100) / 100,
+        vz: Math.round(p.vz * 100) / 100,
+        yaw: Math.round(p.yaw * 1000) / 1000,
+        stamina: Math.round(p.stamina * 10) / 10,
+        sprinting: p.sprinting,
+        sliding: p.sliding,
+        grounded: p.grounded,
+        canAirDash: p.canAirDash,
+        dashTimer: Math.round(p.dashTimer * 1000) / 1000,
+        dashDirX: Math.round(p.dashDirX * 1000) / 1000,
+        dashDirZ: Math.round(p.dashDirZ * 1000) / 1000,
+        celebrating: p.celebrationType || null,
+        celebrationTime: Math.round((p.celebrationTime || 0) * 1000) / 1000,
+        goals: p.goals
+      });
+    }
+
+    const payload = {
+      type: 'state',
+      phase: this.phase,
+      timer: Math.round(this.timer * 10) / 10,
+      phaseTimer: Math.round(this.phaseTimer * 10) / 10,
+      overtime: this.overtime,
+      scores: this.scores,
+      ball: {
+        x: Math.round(this.ball.x * 100) / 100,
+        y: Math.round(this.ball.y * 100) / 100,
+        z: Math.round(this.ball.z * 100) / 100,
+        vx: Math.round(this.ball.vx * 100) / 100,
+        vy: Math.round(this.ball.vy * 100) / 100,
+        vz: Math.round(this.ball.vz * 100) / 100
+      },
+      players,
+      pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
+      arenaConfig: { mapSize: this.settings.mapSize, goalSize: this.settings.goalSize },
+      celebration: this.phase === 'goal_celebration' ? (this.lastGoalInfo?.celebration || null) : null,
+      events: this.events
+    };
+
+    this.broadcast(payload);
+    this.events = [];
+  }
+}
+
+// ---- WebSocket Handling ----
+function getPublicLobbies() {
+  const list = [];
+  for (const room of rooms.values()) {
+    if (!room.settings.isPublic) continue;
+    const host = room.clients.get(room.hostId);
+    list.push({
+      code: room.code,
+      hostName: host ? host.name : 'Host',
+      playerCount: room.clients.size,
+      phase: room.phase,
+      botFill: room.settings.botFill
+    });
+  }
+  return list;
+}
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
+  const client = {
+    id: `p_${nextClientId++}`,
+    ws,
+    name: 'KaşarlıTost',
+    cosmetic: { bread: 'altin', topping: 'kasar' },
+    goalAnthem: 'askin_olayim',
+    goalCelebration: 'siuu',
+    team: 'blue',
+    roomCode: null,
+    input: { moveX: 0, moveZ: 0, sprint: false, jumpSeq: 0 }
+  };
+
+  sendJson(ws, {
+    type: 'welcome',
+    id: client.id,
+    lobbies: getPublicLobbies(),
+    goalAnthems: getGoalAnthems()
+  });
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+
+    const leaveCurrentRoom = () => {
+      if (client.roomCode) {
+        const old = rooms.get(client.roomCode);
+        if (old) old.removeClient(client.id);
+      }
+    };
+
+    switch (msg.type) {
+      case 'list_lobbies': {
+        sendJson(ws, { type: 'lobbies_list', lobbies: getPublicLobbies() });
+        break;
+      }
+
+      case 'create_lobby': {
+        leaveCurrentRoom();
+        client.name = sanitizeName(msg.name);
+        client.cosmetic = sanitizeCosmetic(msg.cosmetic);
+        if (msg.goalAnthem) client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
+        if (msg.goalCelebration) client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
+        const code = generateRoomCode();
+        const room = new Room(code, client, msg.settings || DEFAULT_SETTINGS);
+        rooms.set(code, room);
+        room.addClient(client, 'blue');
+        room.addSystemChat(`${client.name} lobiyi kurdu!`);
+        break;
+      }
+
+      case 'quick_solo': {
+        leaveCurrentRoom();
+        client.name = sanitizeName(msg.name);
+        client.cosmetic = sanitizeCosmetic(msg.cosmetic);
+        if (msg.goalAnthem) client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
+        if (msg.goalCelebration) client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
+        const code = generateRoomCode();
+        const room = new Room(code, client, {
+          ...DEFAULT_SETTINGS,
+          botFill: '2v2',
+          isPublic: false
+        });
+        rooms.set(code, room);
+        room.addClient(client, 'blue');
+        room.startMatch();
+        break;
+      }
+
+      case 'join_lobby': {
+        const code = String(msg.code || '').trim().toUpperCase();
+        const room = rooms.get(code);
+        if (!room) {
+          sendJson(ws, { type: 'error', message: `"${code}" kodlu lobi bulunamadı.` });
+          return;
+        }
+        leaveCurrentRoom();
+        client.name = sanitizeName(msg.name);
+        client.cosmetic = sanitizeCosmetic(msg.cosmetic);
+        if (msg.goalAnthem) client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
+        if (msg.goalCelebration) client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
+        room.addClient(client);
+        room.addSystemChat(`${client.name} lobiye katıldı!`);
+        if (room.phase !== 'lobby' && room.phase !== 'match_end') {
+          sendJson(ws, { type: 'match_started' });
+        }
+        break;
+      }
+
+      case 'leave_lobby': {
+        leaveCurrentRoom();
+        sendJson(ws, { type: 'left_lobby', lobbies: getPublicLobbies() });
+        break;
+      }
+
+      case 'switch_team': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.phase !== 'lobby') return;
+        if (['blue', 'red', 'spectator'].includes(msg.team)) {
+          client.team = msg.team;
+          room.broadcastLobbyState();
+        }
+        break;
+      }
+
+      case 'update_cosmetic': {
+        client.cosmetic = sanitizeCosmetic(msg.cosmetic);
+        if (msg.goalAnthem) client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
+        if (msg.goalCelebration) client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
+        const room = rooms.get(client.roomCode);
+        if (room) {
+          const ent = room.entities.get(client.id);
+          if (ent) {
+            ent.cosmetic = client.cosmetic;
+            ent.goalAnthem = client.goalAnthem;
+          }
+          room.broadcastLobbyState();
+        }
+        break;
+      }
+
+      case 'update_goal_anthem': {
+        client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
+        const room = rooms.get(client.roomCode);
+        if (room) {
+          const ent = room.entities.get(client.id);
+          if (ent) ent.goalAnthem = client.goalAnthem;
+          room.broadcastLobbyState();
+        }
+        break;
+      }
+
+      case 'update_goal_celebration': {
+        client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
+        const room = rooms.get(client.roomCode);
+        if (room) {
+          const ent = room.entities.get(client.id);
+          if (ent) ent.goalCelebration = client.goalCelebration;
+        }
+        break;
+      }
+
+      case 'update_settings': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id || room.phase !== 'lobby') return;
+        room.settings = sanitizeSettings(msg.settings, room.settings);
+        room.applyArenaFromSettings();
+        room.broadcastLobbyState();
+        break;
+      }
+
+      case 'kick_player': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        const targetId = String(msg.targetId || '');
+        if (!targetId || targetId === room.hostId) return;
+        const target = room.clients.get(targetId);
+        if (!target) return;
+        sendJson(target.ws, {
+          type: 'kicked',
+          message: 'Lobi lideri tarafından odadan atıldın.'
+        });
+        room.removeClient(targetId);
+        room.addSystemChat(`${target.name} lobiden atıldı.`);
+        break;
+      }
+
+      case 'start_match': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        room.startMatch();
+        break;
+      }
+
+      case 'return_to_lobby': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        room.returnToLobby();
+        break;
+      }
+
+      case 'chat': {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        room.addPlayerChat(client, msg.text);
+        break;
+      }
+
+      case 'quick_chat': {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        const text = QUICK_CHATS[Number(msg.slot)];
+        if (!text) return;
+        room.broadcast({
+          type: 'quick_chat',
+          playerId: client.id,
+          sender: client.name,
+          team: client.team,
+          text
+        });
+        break;
+      }
+
+      case 'skip_replay': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.phase !== 'goal_replay') return;
+        room.skipVotes.add(client.id);
+        if (room.skipVotes.size >= room.getRequiredSkipVotes()) {
+          room.finishReplay();
+        }
+        break;
+      }
+
+      case 'input': {
+        client.input = {
+          moveX: Number(msg.moveX) || 0,
+          moveZ: Number(msg.moveZ) || 0,
+          sprint: Boolean(msg.sprint),
+          jumpSeq: Math.max(client.input.jumpSeq, Number(msg.jumpSeq) || 0)
+        };
+        break;
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    if (client.roomCode) {
+      const room = rooms.get(client.roomCode);
+      if (room) room.removeClient(client.id);
+    }
+  });
+});
+
+// ---- Main Fixed-Timestep Server Loop ----
+let broadcastCounter = 0;
+const broadcastIntervalTicks = Math.max(1, Math.round(TICK_RATE / BROADCAST_RATE));
+
+setInterval(() => {
+  broadcastCounter++;
+  const shouldBroadcast = broadcastCounter >= broadcastIntervalTicks;
+  if (shouldBroadcast) broadcastCounter = 0;
+
+  for (const room of rooms.values()) {
+    room.step(FIXED_DT);
+    if (shouldBroadcast) {
+      room.broadcastSnapshot();
+    }
+  }
+}, 1000 / TICK_RATE);
+
+// ---- Start HTTP + WS Server ----
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n🍞🧀 TOST GOAL! dedicated sunucusu çalışıyor! (Port: ${PORT})`);
+  console.log(`   Health: http://localhost:${PORT}/health`);
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        console.log(`   Ağ/LAN: http://${net.address}:${PORT}`);
+      }
+    }
+  }
+  console.log('');
+});

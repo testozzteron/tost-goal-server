@@ -1,0 +1,17 @@
+{
+  "name": "tost-goal-render",
+  "version": "1.0.0",
+  "description": "TOST GOAL! — Dedicated Node.js + WebSocket 3D multiplayer toast football server (Render.com ready)",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}
