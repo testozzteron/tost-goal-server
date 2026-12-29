@@ -77,8 +77,8 @@ app.use(express.static(__dirname, { index: 'index.html' }));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
-// 25-second WebSocket keepalive heartbeat so Render's proxy never drops idle lobby connections
-const HEARTBEAT_INTERVAL_MS = 25000;
+// 10-second WebSocket keepalive heartbeat so Render's proxy never drops idle lobby connections and dead sockets clear fast
+const HEARTBEAT_INTERVAL_MS = 10000;
 const heartbeatTimer = setInterval(() => {
   for (const wsClient of wss.clients) {
     if (wsClient.isAlive === false) {
@@ -101,7 +101,72 @@ wss.on('close', () => {
 // ---- Helpers ----
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const rooms = new Map();
+const activeSessions = new Map(); // sessionId -> client
 let nextClientId = 1;
+
+function normalizeIp(raw) {
+  if (!raw) return null;
+  let ip = String(raw).split(',')[0].trim();
+  if (!ip) return null;
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  if (ip === '::1') ip = '127.0.0.1';
+  return ip;
+}
+
+function getClientIp(req) {
+  const xff = req?.headers?.['x-forwarded-for'];
+  const cfIp = req?.headers?.['cf-connecting-ip'];
+  return normalizeIp(xff || cfIp || req?.socket?.remoteAddress || null);
+}
+
+const GLOBAL_BANNED_IPS = new Set(
+  String(process.env.BANNED_IPS || '')
+    .split(',')
+    .map((s) => normalizeIp(s))
+    .filter(Boolean)
+);
+
+function sanitizeSessionId(raw) {
+  const s = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  return s || null;
+}
+
+function terminateSocketSafely(ws, code = 4000, reason = 'replaced') {
+  if (!ws) return;
+  try {
+    if (ws.readyState === 0 || ws.readyState === 1) {
+      ws.close(code, reason);
+    }
+  } catch {
+    // Ignore close errors
+  }
+  setTimeout(() => {
+    try {
+      if (ws.readyState !== 3) ws.terminate();
+    } catch {
+      // Ignore terminate errors
+    }
+  }, 150);
+}
+
+function bindSession(client, rawSessionId) {
+  const sid = sanitizeSessionId(rawSessionId);
+  if (!sid) return;
+  if (client.sessionId && client.sessionId !== sid && activeSessions.get(client.sessionId) === client) {
+    activeSessions.delete(client.sessionId);
+  }
+  const prev = activeSessions.get(sid);
+  if (prev && prev !== client) {
+    prev.replaced = true;
+    if (prev.roomCode) {
+      const oldRoom = rooms.get(prev.roomCode);
+      if (oldRoom) oldRoom.removeClient(prev.id);
+    }
+    terminateSocketSafely(prev.ws, 4000, 'replaced');
+  }
+  client.sessionId = sid;
+  activeSessions.set(sid, client);
+}
 
 function generateRoomCode() {
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -168,6 +233,8 @@ class Room {
     this.phase = 'lobby'; // lobby | countdown | playing | goal_celebration | goal_replay | match_end
     this.clients = new Map();
     this.chatLog = [];
+    this.bans = new Map(); // banId -> { id, name, ip, sessionId, bannedAt }
+    this.nextBanSeq = 1;
 
     // Match state
     this.timer = this.settings.durationSec;
@@ -221,7 +288,25 @@ class Room {
     };
   }
 
+  pruneDeadClients() {
+    for (const c of Array.from(this.clients.values())) {
+      if (!c.ws || c.ws.readyState !== 1) {
+        this.removeClient(c.id);
+      }
+    }
+  }
+
   addClient(client, preferredTeam = null) {
+    this.pruneDeadClients();
+    if (client.sessionId) {
+      for (const other of Array.from(this.clients.values())) {
+        if (other.id !== client.id && other.sessionId === client.sessionId) {
+          other.replaced = true;
+          this.removeClient(other.id);
+          terminateSocketSafely(other.ws, 4000, 'replaced');
+        }
+      }
+    }
     let team = preferredTeam;
     if (!team) {
       let blueCount = 0;
@@ -292,6 +377,62 @@ class Room {
     this.broadcast({ type: 'chat', message: msg });
   }
 
+  isClientBanned(client) {
+    if (!client) return false;
+    for (const ban of this.bans.values()) {
+      if (ban.ip && client.ip && ban.ip === client.ip) return true;
+      if (ban.sessionId && client.sessionId && ban.sessionId === client.sessionId) return true;
+    }
+    return false;
+  }
+
+  banTarget(target, hostClient) {
+    if (!target || target.id === this.hostId) return;
+    const banId = `ban_${this.nextBanSeq++}`;
+    // Prevent host from accidentally IP-banning themselves on shared Wi-Fi / localhost testing
+    const bannedIp = target.ip && target.ip !== hostClient?.ip ? target.ip : null;
+    const bannedSession = target.sessionId || null;
+    this.bans.set(banId, {
+      id: banId,
+      name: target.name,
+      ip: bannedIp,
+      sessionId: bannedSession,
+      bannedAt: Date.now()
+    });
+
+    const toKick = [];
+    for (const c of this.clients.values()) {
+      if (c.id === this.hostId) continue;
+      if (
+        c.id === target.id ||
+        (bannedIp && c.ip && c.ip === bannedIp) ||
+        (bannedSession && c.sessionId && c.sessionId === bannedSession)
+      ) {
+        toKick.push(c);
+      }
+    }
+
+    for (const c of toKick) {
+      sendJson(c.ws, {
+        type: 'kicked',
+        banned: true,
+        message: 'Lobi lideri tarafından bu odadan IP ban yedin! 🚫'
+      });
+      this.removeClient(c.id);
+    }
+
+    this.addSystemChat(`${target.name} odadan IP ban yedi! 🚫`);
+    this.broadcastLobbyState();
+  }
+
+  unban(banId) {
+    const entry = this.bans.get(banId);
+    if (!entry) return;
+    this.bans.delete(banId);
+    this.addSystemChat(`${entry.name} oyuncusunun banı kaldırıldı.`);
+    this.broadcastLobbyState();
+  }
+
   getLobbyPayload() {
     const players = [];
     for (const c of this.clients.values()) {
@@ -304,6 +445,10 @@ class Room {
         isHost: c.id === this.hostId
       });
     }
+    const bannedList = Array.from(this.bans.values()).map((b) => ({
+      id: b.id,
+      name: b.name
+    }));
     return {
       type: 'lobby_state',
       code: this.code,
@@ -311,6 +456,7 @@ class Room {
       phase: this.phase,
       settings: this.settings,
       players,
+      bannedList,
       chatLog: this.chatLog
     };
   }
@@ -662,6 +808,10 @@ class Room {
   step(dt) {
     if (this.phase === 'lobby' || this.phase === 'match_end') return;
     this.tickCount++;
+    if (this.tickCount % 60 === 0) {
+      this.pruneDeadClients();
+      if (!rooms.has(this.code)) return;
+    }
 
     if (this.phase === 'countdown') {
       this.phaseTimer -= dt;
@@ -1496,7 +1646,14 @@ function getPublicLobbies() {
   return list;
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const clientIp = getClientIp(req);
+  if (clientIp && GLOBAL_BANNED_IPS.has(clientIp)) {
+    sendJson(ws, { type: 'error', message: 'Sunucudan IP ban yedin! 🚫' });
+    terminateSocketSafely(ws, 4003, 'ip_banned');
+    return;
+  }
+
   ws.isAlive = true;
   ws.on('pong', () => {
     ws.isAlive = true;
@@ -1505,6 +1662,10 @@ wss.on('connection', (ws) => {
   const client = {
     id: `p_${nextClientId++}`,
     ws,
+    ip: clientIp,
+    sessionId: null,
+    replaced: false,
+    lastRoomActionAt: 0,
     name: 'KaşarlıTost',
     cosmetic: { bread: 'altin', topping: 'kasar' },
     goalAnthem: 'askin_olayim',
@@ -1537,12 +1698,21 @@ wss.on('connection', (ws) => {
     };
 
     switch (msg.type) {
+      case 'identify': {
+        bindSession(client, msg.sessionId);
+        break;
+      }
+
       case 'list_lobbies': {
         sendJson(ws, { type: 'lobbies_list', lobbies: getPublicLobbies() });
         break;
       }
 
       case 'create_lobby': {
+        const now = Date.now();
+        if (now - client.lastRoomActionAt < 400) return;
+        client.lastRoomActionAt = now;
+        if (msg.sessionId) bindSession(client, msg.sessionId);
         leaveCurrentRoom();
         client.name = sanitizeName(msg.name);
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
@@ -1557,6 +1727,10 @@ wss.on('connection', (ws) => {
       }
 
       case 'quick_solo': {
+        const now = Date.now();
+        if (now - client.lastRoomActionAt < 400) return;
+        client.lastRoomActionAt = now;
+        if (msg.sessionId) bindSession(client, msg.sessionId);
         leaveCurrentRoom();
         client.name = sanitizeName(msg.name);
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
@@ -1575,10 +1749,18 @@ wss.on('connection', (ws) => {
       }
 
       case 'join_lobby': {
+        const now = Date.now();
+        if (now - client.lastRoomActionAt < 400) return;
+        client.lastRoomActionAt = now;
+        if (msg.sessionId) bindSession(client, msg.sessionId);
         const code = String(msg.code || '').trim().toUpperCase();
         const room = rooms.get(code);
         if (!room) {
           sendJson(ws, { type: 'error', message: `"${code}" kodlu lobi bulunamadı.` });
+          return;
+        }
+        if (room.isClientBanned(client)) {
+          sendJson(ws, { type: 'error', message: 'Bu odadan IP ban yediğin için katılamazsın! 🚫' });
           return;
         }
         leaveCurrentRoom();
@@ -1672,6 +1854,26 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'ban_player': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        const targetId = String(msg.targetId || '');
+        if (!targetId || targetId === room.hostId) return;
+        const target = room.clients.get(targetId);
+        if (!target) return;
+        room.banTarget(target, client);
+        break;
+      }
+
+      case 'unban_player': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        const banId = String(msg.banId || '');
+        if (!banId) return;
+        room.unban(banId);
+        break;
+      }
+
       case 'start_match': {
         const room = rooms.get(client.roomCode);
         if (!room || room.hostId !== client.id) return;
@@ -1730,12 +1932,21 @@ wss.on('connection', (ws) => {
     }
   });
 
-  ws.on('close', () => {
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (client.sessionId && activeSessions.get(client.sessionId) === client) {
+      activeSessions.delete(client.sessionId);
+    }
     if (client.roomCode) {
       const room = rooms.get(client.roomCode);
       if (room) room.removeClient(client.id);
     }
-  });
+  };
+
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
 });
 
 // ---- Main Fixed-Timestep Server Loop ----

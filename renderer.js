@@ -1445,6 +1445,12 @@ export class GameRenderer {
 
     // Menu orbit preview showing the entire Turkish Toast Machine Stadium!
     if (!isInMatch || !state) {
+      if (this.playerMeshes.size > 0) {
+        for (const mesh of this.playerMeshes.values()) {
+          this.scene.remove(mesh);
+        }
+        this.playerMeshes.clear();
+      }
       const scale = Math.max(1, this.arena.halfLength / 48);
       this.menuOrbitAngle += dt * 0.14;
       this.camera.position.set(

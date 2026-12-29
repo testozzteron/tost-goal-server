@@ -24,6 +24,8 @@ const lobbyCodeEl = document.getElementById('lobby-code');
 const teamBlueList = document.getElementById('team-blue-list');
 const teamRedList = document.getElementById('team-red-list');
 const teamSpecList = document.getElementById('team-spec-list');
+const bannedPanel = document.getElementById('banned-panel');
+const bannedListEl = document.getElementById('banned-list');
 const selDuration = document.getElementById('sel-duration');
 const selScoreLimit = document.getElementById('sel-score-limit');
 const selBotFill = document.getElementById('sel-bot-fill');
@@ -83,12 +85,21 @@ const renderer = new GameRenderer(canvas);
 
 let ws = null;
 let myId = null;
+let reconnectTimer = null;
+let isUnloading = false;
 let currentLobby = null;
 let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
 let bannerHideTimeout = null;
 let toastHideTimeout = null;
+
+// Persistent browser session ID to prevent ghost/duplicate players on reconnect or refresh
+let sessionId = localStorage.getItem('tost_session_id');
+if (!sessionId) {
+  sessionId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  localStorage.setItem('tost_session_id', sessionId);
+}
 
 // Saved player profile
 const savedName = localStorage.getItem('tost_name') || DEFAULT_NAMES[Math.floor(Math.random() * DEFAULT_NAMES.length)];
@@ -270,6 +281,7 @@ function renderPublicLobbies(lobbies) {
       send({
         type: 'join_lobby',
         code: room.code,
+        sessionId,
         name: profile.name,
         cosmetic: profile.cosmetic,
         goalAnthem: profile.goalAnthem,
@@ -338,6 +350,13 @@ function renderLobby(lobby) {
       kickBtn.title = `${p.name} oyuncusunu lobiden at`;
       kickBtn.onclick = () => send({ type: 'kick_player', targetId: p.id });
       rightWrap.appendChild(kickBtn);
+
+      const banBtn = document.createElement('button');
+      banBtn.className = 'btn-ban';
+      banBtn.textContent = '🚫 IP Ban';
+      banBtn.title = `${p.name} oyuncusunu bu odadan IP banla`;
+      banBtn.onclick = () => send({ type: 'ban_player', targetId: p.id });
+      rightWrap.appendChild(banBtn);
     }
 
     el.appendChild(nameSpan);
@@ -345,6 +364,27 @@ function renderLobby(lobby) {
     if (p.team === 'blue') teamBlueList.appendChild(el);
     else if (p.team === 'red') teamRedList.appendChild(el);
     else teamSpecList.appendChild(el);
+  }
+
+  if (bannedPanel && bannedListEl) {
+    const bans = Array.isArray(lobby.bannedList) ? lobby.bannedList : [];
+    bannedPanel.classList.toggle('hidden', !isHost || bans.length === 0);
+    bannedListEl.innerHTML = '';
+    if (isHost) {
+      for (const b of bans) {
+        const row = document.createElement('div');
+        row.className = 'player-pill';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = `🚫 ${b.name}`;
+        const unbanBtn = document.createElement('button');
+        unbanBtn.className = 'btn-unban';
+        unbanBtn.textContent = '↩️ Banı Kaldır';
+        unbanBtn.onclick = () => send({ type: 'unban_player', banId: b.id });
+        row.appendChild(nameSpan);
+        row.appendChild(unbanBtn);
+        bannedListEl.appendChild(row);
+      }
+    }
   }
 
   lobbyChatLog.innerHTML = '';
@@ -377,10 +417,20 @@ function pushQuickChat(sender, text, team) {
 
 // ---- WebSocket Connection ----
 function connectWS() {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}`);
+  if (isUnloading) return;
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
 
-  ws.addEventListener('open', () => {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(`${proto}//${location.host}`);
+  ws = socket;
+
+  socket.addEventListener('open', () => {
+    if (ws !== socket) return;
+    send({ type: 'identify', sessionId });
     const params = new URLSearchParams(location.search);
     const inviteRoom = params.get('room');
     if (inviteRoom) {
@@ -388,6 +438,7 @@ function connectWS() {
       send({
         type: 'join_lobby',
         code: inviteRoom.toUpperCase(),
+        sessionId,
         name: profile.name,
         cosmetic: profile.cosmetic,
         goalAnthem: profile.goalAnthem,
@@ -396,7 +447,8 @@ function connectWS() {
     }
   });
 
-  ws.addEventListener('message', (ev) => {
+  socket.addEventListener('message', (ev) => {
+    if (ws !== socket) return;
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -469,11 +521,46 @@ function connectWS() {
     }
   });
 
-  ws.addEventListener('close', () => {
+  socket.addEventListener('close', (ev) => {
+    if (ws !== socket || isUnloading) return;
+    if (ev.code === 4000) {
+      currentLobby = null;
+      latestGameState = null;
+      setScreen('home');
+      showNotify('Başka bir sekmeden bağlanıldığı için bu bağlantı kapatıldı.', 5000);
+      return;
+    }
+    if (ev.code === 4003) {
+      currentLobby = null;
+      latestGameState = null;
+      setScreen('home');
+      showNotify('Sunucudan IP ban yedin! 🚫', 6000);
+      return;
+    }
     showNotify('Sunucu bağlantısı koptu. Yeniden bağlanılıyor...', 3000);
-    setTimeout(connectWS, 1800);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectWS();
+    }, 1800);
   });
 }
+
+function closeSocketOnUnload() {
+  isUnloading = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    try {
+      ws.close(1000, 'unload');
+    } catch {
+      // Ignore close errors during page unload
+    }
+  }
+}
+window.addEventListener('pagehide', closeSocketOnUnload);
+window.addEventListener('beforeunload', closeSocketOnUnload);
 
 function handleStateEvents(events) {
   for (const ev of events) {
@@ -637,12 +724,12 @@ function showMatchEnd(data) {
 // ---- UI Button Wiring ----
 document.getElementById('btn-quick-solo').onclick = () => {
   sound.unlock();
-  send({ type: 'quick_solo', name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
+  send({ type: 'quick_solo', sessionId, name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
 };
 
 document.getElementById('btn-create-lobby').onclick = () => {
   sound.unlock();
-  send({ type: 'create_lobby', name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
+  send({ type: 'create_lobby', sessionId, name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
 };
 
 document.getElementById('btn-join-code').onclick = () => {
@@ -652,7 +739,7 @@ document.getElementById('btn-join-code').onclick = () => {
     showNotify('Önce bir oda kodu gir!');
     return;
   }
-  send({ type: 'join_lobby', code, name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
+  send({ type: 'join_lobby', code, sessionId, name: profile.name, cosmetic: profile.cosmetic, goalAnthem: profile.goalAnthem, goalCelebration: profile.goalCelebration });
 };
 
 document.getElementById('btn-refresh-lobbies').onclick = () => send({ type: 'list_lobbies' });
