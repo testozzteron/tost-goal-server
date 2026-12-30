@@ -26,6 +26,8 @@ const inputRoomCode = document.getElementById('input-room-code');
 const publicLobbiesList = document.getElementById('public-lobbies-list');
 
 const lobbyCodeEl = document.getElementById('lobby-code');
+const lobbyLiveBadge = document.getElementById('lobby-live-badge');
+const hostDragHint = document.getElementById('host-drag-hint');
 const teamBlueList = document.getElementById('team-blue-list');
 const teamRedList = document.getElementById('team-red-list');
 const teamSpecList = document.getElementById('team-spec-list');
@@ -42,6 +44,9 @@ const lobbyChatLog = document.getElementById('lobby-chat-log');
 const lobbyChatForm = document.getElementById('lobby-chat-form');
 const lobbyChatInput = document.getElementById('lobby-chat-input');
 const btnStartMatch = document.getElementById('btn-start-match');
+const btnResumeMatch = document.getElementById('btn-resume-match');
+const btnRestartMatch = document.getElementById('btn-restart-match');
+const btnStopMatch = document.getElementById('btn-stop-match');
 const waitingHostMsg = document.getElementById('waiting-host-msg');
 
 const hudScoreBlue = document.getElementById('hud-score-blue');
@@ -101,6 +106,8 @@ let currentRoster = {};
 let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
+let isLobbyOverlayOpen = false;
+let draggedPlayerId = null;
 let isGameChatOpen = false;
 let gameChatOpenedAt = 0;
 let bannerHideTimeout = null;
@@ -193,7 +200,33 @@ function openGameChat() {
   }, 60);
 }
 
+function openLobbyOverlay() {
+  if (!isInMatch || isLobbyOverlayOpen) return;
+  closeGameChat();
+  isLobbyOverlayOpen = true;
+  keysDown.clear();
+  maybeSendInput(true);
+  renderer.exitPointerLockSafe();
+  screenLobby.classList.add('lobby-overlay-live');
+  screenLobby.classList.remove('hidden');
+  if (currentLobby) renderLobby(currentLobby);
+}
+
+function closeLobbyOverlay() {
+  if (!isLobbyOverlayOpen) return;
+  isLobbyOverlayOpen = false;
+  screenLobby.classList.remove('lobby-overlay-live');
+  if (isInMatch) {
+    screenLobby.classList.add('hidden');
+  }
+  if (document.activeElement) {
+    document.activeElement.blur();
+  }
+}
+
 function setScreen(which) {
+  isLobbyOverlayOpen = false;
+  screenLobby.classList.remove('lobby-overlay-live');
   screenHome.classList.toggle('hidden', which !== 'home');
   screenLobby.classList.toggle('hidden', which !== 'lobby');
   hud.classList.toggle('hidden', which !== 'game');
@@ -366,13 +399,14 @@ function renderLobby(lobby) {
   lobbyCodeEl.textContent = lobby.code;
 
   const isHost = lobby.hostId === myId;
+  const matchActive = lobby.phase !== 'lobby' && lobby.phase !== 'match_end';
   hostOnlyTag.textContent = isHost ? 'Lider (Sen)' : 'Sadece Lider';
-  selDuration.disabled = !isHost;
-  selScoreLimit.disabled = !isHost;
-  selBotFill.disabled = !isHost;
-  selMapSize.disabled = !isHost;
-  selGoalSize.disabled = !isHost;
-  selPublic.disabled = !isHost;
+  selDuration.disabled = !isHost || matchActive;
+  selScoreLimit.disabled = !isHost || matchActive;
+  selBotFill.disabled = !isHost || matchActive;
+  selMapSize.disabled = !isHost || matchActive;
+  selGoalSize.disabled = !isHost || matchActive;
+  selPublic.disabled = !isHost || matchActive;
 
   selDuration.value = String(lobby.settings.durationSec);
   selScoreLimit.value = String(lobby.settings.scoreLimit);
@@ -383,8 +417,13 @@ function renderLobby(lobby) {
 
   renderer.rebuildArena(selMapSize.value, selGoalSize.value);
 
-  btnStartMatch.classList.toggle('hidden', !isHost);
-  waitingHostMsg.classList.toggle('hidden', isHost);
+  if (lobbyLiveBadge) lobbyLiveBadge.classList.toggle('hidden', !matchActive);
+  if (hostDragHint) hostDragHint.classList.toggle('hidden', !isHost);
+  btnStartMatch.classList.toggle('hidden', matchActive || !isHost);
+  waitingHostMsg.classList.toggle('hidden', matchActive || isHost);
+  if (btnResumeMatch) btnResumeMatch.classList.toggle('hidden', !matchActive);
+  if (btnRestartMatch) btnRestartMatch.classList.toggle('hidden', !matchActive || !isHost);
+  if (btnStopMatch) btnStopMatch.classList.toggle('hidden', !matchActive || !isHost);
 
   teamBlueList.innerHTML = '';
   teamRedList.innerHTML = '';
@@ -400,7 +439,13 @@ function renderLobby(lobby) {
     if (p.id === myId) tags.push('Sen');
 
     const nameSpan = document.createElement('span');
-    nameSpan.textContent = `🍞 ${p.name}`;
+    if (isHost) {
+      const grip = document.createElement('span');
+      grip.className = 'drag-grip';
+      grip.textContent = '⋮⋮';
+      nameSpan.appendChild(grip);
+    }
+    nameSpan.appendChild(document.createTextNode(`🍞 ${p.name}`));
 
     const rightWrap = document.createElement('span');
     rightWrap.className = 'player-pill-right';
@@ -410,18 +455,40 @@ function renderLobby(lobby) {
     tagSpan.textContent = tags.join(' · ') || 'Oyuncu';
     rightWrap.appendChild(tagSpan);
 
+    if (isHost) {
+      el.draggable = true;
+      el.classList.add('draggable');
+      el.addEventListener('dragstart', (e) => {
+        draggedPlayerId = p.id;
+        el.classList.add('dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.setData('text/plain', p.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }
+      });
+      el.addEventListener('dragend', () => {
+        draggedPlayerId = null;
+        el.classList.remove('dragging');
+        document.querySelectorAll('[data-drop-team].drop-hover').forEach((c) => c.classList.remove('drop-hover'));
+      });
+    }
+
     if (isHost && p.id !== myId) {
       const kickBtn = document.createElement('button');
       kickBtn.className = 'btn-kick';
+      kickBtn.draggable = false;
       kickBtn.textContent = '👢 At';
       kickBtn.title = `${p.name} oyuncusunu lobiden at`;
+      kickBtn.onmousedown = (e) => e.stopPropagation();
       kickBtn.onclick = () => send({ type: 'kick_player', targetId: p.id });
       rightWrap.appendChild(kickBtn);
 
       const banBtn = document.createElement('button');
       banBtn.className = 'btn-ban';
+      banBtn.draggable = false;
       banBtn.textContent = '🚫 IP Ban';
       banBtn.title = `${p.name} oyuncusunu bu odadan IP banla`;
+      banBtn.onmousedown = (e) => e.stopPropagation();
       banBtn.onclick = () => send({ type: 'ban_player', targetId: p.id });
       rightWrap.appendChild(banBtn);
     }
@@ -816,6 +883,11 @@ function updateHud(state) {
       : me.grounded
         ? '⚡ HAVADA ATILMA: SPACE ×2 + YÖN'
         : '⏳ İnişte yenilenir';
+  } else {
+    hudStaminaNum.textContent = '-';
+    hudStaminaFill.style.width = '0%';
+    hudAirDashBadge.classList.remove('ready');
+    hudAirDashBadge.textContent = '👀 İZLEYİCİ MODU — ESC ile takıma geç';
   }
 }
 
@@ -890,6 +962,32 @@ document.querySelectorAll('[data-switch-team]').forEach((btn) => {
   btn.onclick = () => send({ type: 'switch_team', team: btn.dataset.switchTeam });
 });
 
+// HaxBall-style Host Drag-and-Drop team assignment
+document.querySelectorAll('[data-drop-team]').forEach((col) => {
+  col.addEventListener('dragover', (e) => {
+    if (!currentLobby || currentLobby.hostId !== myId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    col.classList.add('drop-hover');
+  });
+  col.addEventListener('dragleave', (e) => {
+    if (!col.contains(e.relatedTarget)) {
+      col.classList.remove('drop-hover');
+    }
+  });
+  col.addEventListener('drop', (e) => {
+    e.preventDefault();
+    col.classList.remove('drop-hover');
+    if (!currentLobby || currentLobby.hostId !== myId) return;
+    const targetId = draggedPlayerId || e.dataTransfer?.getData('text/plain');
+    const team = col.dataset.dropTeam;
+    draggedPlayerId = null;
+    if (targetId && team) {
+      send({ type: 'move_player_team', targetId, team });
+    }
+  });
+});
+
 function emitSettings() {
   send({
     type: 'update_settings',
@@ -922,6 +1020,33 @@ btnStartMatch.onclick = () => {
   sound.unlock();
   send({ type: 'start_match' });
 };
+
+if (btnResumeMatch) {
+  btnResumeMatch.onclick = () => closeLobbyOverlay();
+}
+
+if (btnRestartMatch) {
+  btnRestartMatch.onclick = () => {
+    sound.unlock();
+    closeLobbyOverlay();
+    send({ type: 'start_match' });
+  };
+}
+
+if (btnStopMatch) {
+  btnStopMatch.onclick = () => {
+    closeLobbyOverlay();
+    send({ type: 'return_to_lobby' });
+  };
+}
+
+const btnHudOpenLobby = document.getElementById('btn-hud-open-lobby');
+if (btnHudOpenLobby) {
+  btnHudOpenLobby.onclick = () => {
+    openLobbyOverlay();
+    btnHudOpenLobby.blur();
+  };
+}
 
 btnRematch.onclick = () => {
   sound.unlock();
@@ -1152,13 +1277,35 @@ if (ingameChatForm && ingameChatInput) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (isInMatch && isGameChatOpen && (e.key === 'Escape' || e.code === 'Escape')) {
+  const isEscKey = e.key === 'Escape' || e.code === 'Escape';
+  if (isInMatch && isGameChatOpen && isEscKey) {
     e.preventDefault();
     e.stopPropagation();
     closeGameChat();
     return;
   }
+  if (isInMatch && isEscKey && !e.repeat) {
+    if (isLobbyOverlayOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeLobbyOverlay();
+      return;
+    }
+    if (!isTypingInInput()) {
+      e.preventDefault();
+      e.stopPropagation();
+      openLobbyOverlay();
+      return;
+    }
+  }
   const isEnterKey = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter';
+  if (isInMatch && isLobbyOverlayOpen) {
+    if (!isTypingInInput() && isEnterKey && !e.repeat) {
+      e.preventDefault();
+      lobbyChatInput?.focus();
+    }
+    return;
+  }
   if (isInMatch && !isGameChatOpen && !isTypingInInput() && (isEnterKey || e.code === 'KeyT') && !e.repeat) {
     e.preventDefault();
     e.stopPropagation();

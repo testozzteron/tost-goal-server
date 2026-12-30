@@ -503,6 +503,43 @@ class Room {
     this.broadcastLobbyState();
   }
 
+  setPlayerTeam(targetClient, newTeam) {
+    if (!targetClient || !['blue', 'red', 'spectator'].includes(newTeam)) return;
+    if (targetClient.team === newTeam) return;
+    targetClient.team = newTeam;
+
+    if (this.phase !== 'lobby' && this.phase !== 'match_end') {
+      if (newTeam === 'spectator') {
+        if (this.entities.delete(targetClient.id)) {
+          this.rosterVersion++;
+        }
+      } else {
+        let slot = 0;
+        for (const ent of this.entities.values()) {
+          if (ent.team === newTeam && ent.id !== targetClient.id) slot++;
+        }
+        this.spawnEntityForMember(
+          targetClient.id,
+          targetClient.name,
+          newTeam,
+          false,
+          targetClient.cosmetic,
+          slot,
+          slot,
+          targetClient.goalAnthem,
+          targetClient.goalCelebration
+        );
+        const ent = this.entities.get(targetClient.id);
+        if (ent) ent.lastJumpSeq = targetClient.input?.jumpSeq || 0;
+        this.rosterVersion++;
+      }
+    }
+
+    const label = newTeam === 'blue' ? '🔵 Mavi Takım' : newTeam === 'red' ? '🔴 Kırmızı Takım' : '👀 İzleyici';
+    this.addSystemChat(`${targetClient.name} → ${label}`);
+    this.broadcastLobbyState();
+  }
+
   getLobbyPayload() {
     const players = [];
     for (const c of this.clients.values()) {
@@ -1918,11 +1955,20 @@ wss.on('connection', (ws, req) => {
         if (now - client.lastLobbyActionAt < 200) return;
         client.lastLobbyActionAt = now;
         const room = rooms.get(client.roomCode);
-        if (!room || room.phase !== 'lobby') return;
-        if (['blue', 'red', 'spectator'].includes(msg.team)) {
-          client.team = msg.team;
-          room.broadcastLobbyState();
-        }
+        if (!room || room.phase === 'match_end') return;
+        room.setPlayerTeam(client, msg.team);
+        break;
+      }
+
+      case 'move_player_team': {
+        const now = Date.now();
+        if (now - client.lastLobbyActionAt < 120) return;
+        client.lastLobbyActionAt = now;
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id || room.phase === 'match_end') return;
+        const target = room.clients.get(String(msg.targetId || ''));
+        if (!target) return;
+        room.setPlayerTeam(target, msg.team);
         break;
       }
 

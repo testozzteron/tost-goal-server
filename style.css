@@ -490,6 +490,81 @@ kbd {
   margin-top: 16px;
   display: flex;
   justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lobby-overlay-live {
+  background: radial-gradient(circle at center, rgba(15, 23, 42, 0.2), rgba(10, 15, 30, 0.58));
+}
+
+.live-match-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.2);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #86efac;
+  letter-spacing: 0.4px;
+}
+
+.host-drag-hint {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+  padding: 2px 4px;
+  opacity: 0.9;
+}
+
+.player-pill.draggable {
+  cursor: grab;
+  transition: background 0.12s, transform 0.1s, opacity 0.12s;
+}
+
+.player-pill.draggable:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.player-pill.draggable:active {
+  cursor: grabbing;
+}
+
+.player-pill.dragging {
+  opacity: 0.45;
+  transform: scale(0.98);
+}
+
+.drag-grip {
+  color: rgba(203, 213, 225, 0.55);
+  margin-right: 6px;
+  font-weight: 900;
+  letter-spacing: -1px;
+}
+
+.team-column {
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.team-column.drop-hover {
+  outline: 2px dashed var(--gold);
+  outline-offset: -2px;
+}
+
+.team-blue.drop-hover {
+  background: rgba(37, 137, 255, 0.16);
+  box-shadow: 0 0 18px rgba(37, 137, 255, 0.25);
+}
+
+.team-red.drop-hover {
+  background: rgba(255, 59, 59, 0.16);
+  box-shadow: 0 0 18px rgba(255, 59, 59, 0.25);
+}
+
+.team-spec.drop-hover {
+  background: rgba(148, 163, 184, 0.16);
+  box-shadow: 0 0 18px rgba(255, 202, 44, 0.2);
 }
 
 .waiting-msg {
