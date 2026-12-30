@@ -17,6 +17,11 @@ const toppingPicker = document.getElementById('topping-picker');
 const goalAnthemPicker = document.getElementById('goal-anthem-picker');
 const goalCelebrationPicker = document.getElementById('goal-celebration-picker');
 const btnPreviewAnthem = document.getElementById('btn-preview-anthem');
+const lobbyBreadPicker = document.getElementById('lobby-bread-picker');
+const lobbyToppingPicker = document.getElementById('lobby-topping-picker');
+const lobbyGoalAnthemPicker = document.getElementById('lobby-goal-anthem-picker');
+const lobbyGoalCelebrationPicker = document.getElementById('lobby-goal-celebration-picker');
+const btnLobbyPreviewAnthem = document.getElementById('btn-lobby-preview-anthem');
 const inputRoomCode = document.getElementById('input-room-code');
 const publicLobbiesList = document.getElementById('public-lobbies-list');
 
@@ -51,9 +56,12 @@ const sliderPopoverSens = document.getElementById('slider-popover-sens');
 const lblPopoverSens = document.getElementById('lbl-popover-sens');
 const selGfxQuality = document.getElementById('sel-gfx-quality');
 const btnMutePopover = document.getElementById('btn-mute-popover');
+const btnToggleControls = document.getElementById('btn-toggle-controls');
 const btnCamMode = document.getElementById('btn-cam-mode');
 const ballIndicator = document.getElementById('ball-indicator');
 const quickChatFeed = document.getElementById('quick-chat-feed');
+const ingameChatForm = document.getElementById('ingame-chat-form');
+const ingameChatInput = document.getElementById('ingame-chat-input');
 const centerBanner = document.getElementById('center-banner');
 const bannerTitle = document.getElementById('banner-title');
 const bannerSub = document.getElementById('banner-sub');
@@ -93,6 +101,7 @@ let currentRoster = {};
 let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
+let isGameChatOpen = false;
 let bannerHideTimeout = null;
 let toastHideTimeout = null;
 
@@ -147,17 +156,45 @@ function formatClock(sec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+function setPreviewButtonState(playing) {
+  const label = playing ? '⏹ Durdur' : '▶ Dinle';
+  if (btnPreviewAnthem) btnPreviewAnthem.textContent = label;
+  if (btnLobbyPreviewAnthem) btnLobbyPreviewAnthem.textContent = label;
+}
+
+function closeGameChat() {
+  if (!isGameChatOpen && ingameChatForm?.classList.contains('hidden')) return;
+  isGameChatOpen = false;
+  if (ingameChatInput) {
+    ingameChatInput.value = '';
+    ingameChatInput.blur();
+  }
+  if (ingameChatForm) ingameChatForm.classList.add('hidden');
+}
+
+function openGameChat() {
+  if (!isInMatch || isGameChatOpen || !ingameChatForm || !ingameChatInput) return;
+  isGameChatOpen = true;
+  keysDown.clear();
+  maybeSendInput(true);
+  renderer.exitPointerLockSafe();
+  ingameChatForm.classList.remove('hidden');
+  ingameChatInput.value = '';
+  ingameChatInput.focus();
+}
+
 function setScreen(which) {
   screenHome.classList.toggle('hidden', which !== 'home');
   screenLobby.classList.toggle('hidden', which !== 'lobby');
   hud.classList.toggle('hidden', which !== 'game');
   screenMatchEnd.classList.toggle('hidden', which !== 'end');
   isInMatch = which === 'game';
-  if (which !== 'home') {
+  if (which !== 'home' && which !== 'lobby') {
     sound.stopPreviewAnthem();
-    btnPreviewAnthem.textContent = '▶ Dinle';
+    setPreviewButtonState(false);
   }
   if (which !== 'game') {
+    closeGameChat();
     sound.stopGoalAnthem(0.2);
     renderer.exitPointerLockSafe();
   }
@@ -172,86 +209,104 @@ function send(payload) {
   }
 }
 
-// ---- Cosmetic, Anthem & Celebration Pickers ----
+// ---- Cosmetic, Anthem & Celebration Pickers (Synced across Home + Lobby!) ----
 function renderCosmeticPickers() {
-  breadPicker.innerHTML = '';
-  for (const b of COSMETICS.breadStyles) {
-    const btn = document.createElement('button');
-    btn.className = `chip ${profile.cosmetic.bread === b.id ? 'active' : ''}`;
-    btn.textContent = b.label;
-    btn.onclick = () => {
-      profile.cosmetic.bread = b.id;
-      localStorage.setItem('tost_bread', b.id);
-      renderCosmeticPickers();
-      send({ type: 'update_cosmetic', cosmetic: profile.cosmetic });
-    };
-    breadPicker.appendChild(btn);
+  for (const container of [breadPicker, lobbyBreadPicker]) {
+    if (!container) continue;
+    container.innerHTML = '';
+    for (const b of COSMETICS.breadStyles) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip ${profile.cosmetic.bread === b.id ? 'active' : ''}`;
+      btn.textContent = b.label;
+      btn.onclick = () => {
+        profile.cosmetic.bread = b.id;
+        localStorage.setItem('tost_bread', b.id);
+        renderCosmeticPickers();
+        send({ type: 'update_cosmetic', cosmetic: profile.cosmetic });
+      };
+      container.appendChild(btn);
+    }
   }
 
-  toppingPicker.innerHTML = '';
-  for (const t of COSMETICS.toppings) {
-    const btn = document.createElement('button');
-    btn.className = `chip ${profile.cosmetic.topping === t.id ? 'active' : ''}`;
-    btn.textContent = t.label;
-    btn.onclick = () => {
-      profile.cosmetic.topping = t.id;
-      localStorage.setItem('tost_topping', t.id);
-      renderCosmeticPickers();
-      send({ type: 'update_cosmetic', cosmetic: profile.cosmetic });
-    };
-    toppingPicker.appendChild(btn);
+  for (const container of [toppingPicker, lobbyToppingPicker]) {
+    if (!container) continue;
+    container.innerHTML = '';
+    for (const t of COSMETICS.toppings) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip ${profile.cosmetic.topping === t.id ? 'active' : ''}`;
+      btn.textContent = t.label;
+      btn.onclick = () => {
+        profile.cosmetic.topping = t.id;
+        localStorage.setItem('tost_topping', t.id);
+        renderCosmeticPickers();
+        send({ type: 'update_cosmetic', cosmetic: profile.cosmetic });
+      };
+      container.appendChild(btn);
+    }
   }
 }
 renderCosmeticPickers();
 
 function renderGoalAnthemPicker() {
-  goalAnthemPicker.innerHTML = '';
-  for (const a of availableGoalAnthems) {
-    const btn = document.createElement('button');
-    btn.className = `chip ${profile.goalAnthem === a.id ? 'active' : ''}`;
-    btn.textContent = a.name;
-    btn.onclick = () => {
-      sound.unlock();
-      profile.goalAnthem = a.id;
-      localStorage.setItem('tost_goal_anthem', a.id);
-      renderGoalAnthemPicker();
-      send({ type: 'update_goal_anthem', goalAnthem: a.id });
-      const playing = sound.togglePreviewAnthem(a.url, () => {
-        btnPreviewAnthem.textContent = '▶ Dinle';
-      });
-      btnPreviewAnthem.textContent = playing ? '⏹ Durdur' : '▶ Dinle';
-    };
-    goalAnthemPicker.appendChild(btn);
+  for (const container of [goalAnthemPicker, lobbyGoalAnthemPicker]) {
+    if (!container) continue;
+    container.innerHTML = '';
+    for (const a of availableGoalAnthems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip ${profile.goalAnthem === a.id ? 'active' : ''}`;
+      btn.textContent = a.name;
+      btn.onclick = () => {
+        sound.unlock();
+        profile.goalAnthem = a.id;
+        localStorage.setItem('tost_goal_anthem', a.id);
+        renderGoalAnthemPicker();
+        send({ type: 'update_goal_anthem', goalAnthem: a.id });
+        const playing = sound.togglePreviewAnthem(a.url, () => {
+          setPreviewButtonState(false);
+        });
+        setPreviewButtonState(playing);
+      };
+      container.appendChild(btn);
+    }
   }
 }
 renderGoalAnthemPicker();
 
 function renderGoalCelebrationPicker() {
-  goalCelebrationPicker.innerHTML = '';
-  for (const c of GOAL_CELEBRATIONS) {
-    const btn = document.createElement('button');
-    btn.className = `chip ${profile.goalCelebration === c.id ? 'active' : ''}`;
-    btn.textContent = c.name;
-    btn.onclick = () => {
-      profile.goalCelebration = c.id;
-      localStorage.setItem('tost_goal_celebration', c.id);
-      renderGoalCelebrationPicker();
-      send({ type: 'update_goal_celebration', goalCelebration: c.id });
-    };
-    goalCelebrationPicker.appendChild(btn);
+  for (const container of [goalCelebrationPicker, lobbyGoalCelebrationPicker]) {
+    if (!container) continue;
+    container.innerHTML = '';
+    for (const c of GOAL_CELEBRATIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `chip ${profile.goalCelebration === c.id ? 'active' : ''}`;
+      btn.textContent = c.name;
+      btn.onclick = () => {
+        profile.goalCelebration = c.id;
+        localStorage.setItem('tost_goal_celebration', c.id);
+        renderGoalCelebrationPicker();
+        send({ type: 'update_goal_celebration', goalCelebration: c.id });
+      };
+      container.appendChild(btn);
+    }
   }
 }
 renderGoalCelebrationPicker();
 
-btnPreviewAnthem.onclick = () => {
+function handlePreviewAnthemClick() {
   sound.unlock();
   const cur = availableGoalAnthems.find((a) => a.id === profile.goalAnthem);
   if (!cur) return;
   const playing = sound.togglePreviewAnthem(cur.url, () => {
-    btnPreviewAnthem.textContent = '▶ Dinle';
+    setPreviewButtonState(false);
   });
-  btnPreviewAnthem.textContent = playing ? '⏹ Durdur' : '▶ Dinle';
-};
+  setPreviewButtonState(playing);
+}
+if (btnPreviewAnthem) btnPreviewAnthem.onclick = handlePreviewAnthemClick;
+if (btnLobbyPreviewAnthem) btnLobbyPreviewAnthem.onclick = handlePreviewAnthemClick;
 
 inputName.addEventListener('input', () => {
   profile.name = inputName.value.trim() || 'KaşarlıTost';
@@ -401,20 +456,30 @@ function appendChatLine(msg) {
     div.className = 'chat-msg-sys';
     div.textContent = msg.text;
   } else {
-    div.innerHTML = `<strong>${msg.sender}:</strong> `;
+    const badge = msg.team === 'blue' ? '🔵 ' : msg.team === 'red' ? '🔴 ' : '👀 ';
+    const strong = document.createElement('strong');
+    strong.className = msg.team === 'blue' ? 'chat-sender-blue' : msg.team === 'red' ? 'chat-sender-red' : 'chat-sender-spec';
+    strong.textContent = `${badge}${msg.sender}: `;
+    div.appendChild(strong);
     div.appendChild(document.createTextNode(msg.text));
   }
   lobbyChatLog.appendChild(div);
   lobbyChatLog.scrollTop = lobbyChatLog.scrollHeight;
 }
 
-function pushQuickChat(sender, text, team) {
+function pushQuickChat(sender, text, team, durationMs = 4500) {
   const item = document.createElement('div');
   item.className = 'quick-chat-item';
   item.style.borderLeftColor = team === 'blue' ? '#2589ff' : team === 'red' ? '#ff3b3b' : '#ffca2c';
-  item.textContent = `${sender}: ${text}`;
+  const strong = document.createElement('strong');
+  strong.textContent = `${sender}: `;
+  item.appendChild(strong);
+  item.appendChild(document.createTextNode(text));
   quickChatFeed.appendChild(item);
-  setTimeout(() => item.remove(), 4000);
+  while (quickChatFeed.children.length > 6) {
+    quickChatFeed.firstElementChild.remove();
+  }
+  setTimeout(() => item.remove(), durationMs);
 }
 
 // ---- WebSocket Connection ----
@@ -507,6 +572,9 @@ function connectWS() {
 
       case 'chat':
         appendChatLine(msg.message);
+        if (isInMatch && msg.message) {
+          pushQuickChat(msg.message.sender, msg.message.text, msg.message.team, 6500);
+        }
         break;
 
       case 'quick_chat':
@@ -540,6 +608,13 @@ function connectWS() {
       latestGameState = null;
       setScreen('home');
       showNotify('Sunucudan IP ban yedin! 🚫', 6000);
+      return;
+    }
+    if (ev.code === 4008) {
+      currentLobby = null;
+      latestGameState = null;
+      setScreen('home');
+      showNotify('Aşırı spam nedeniyle bağlantın kesildi! 🚫', 6000);
       return;
     }
     showNotify('Sunucu bağlantısı koptu. Yeniden bağlanılıyor...', 3000);
@@ -887,6 +962,26 @@ if (btnMutePopover) {
   };
 }
 
+let showControlsGuide = localStorage.getItem('tost_show_controls') !== 'false';
+function applyControlsGuideUI() {
+  if (hudControls) hudControls.classList.toggle('hidden', !showControlsGuide);
+  if (btnToggleControls) {
+    btnToggleControls.textContent = showControlsGuide
+      ? '⌨️ Tuş Rehberi: Açık (H)'
+      : '⌨️ Tuş Rehberi: Kapalı (H)';
+  }
+}
+applyControlsGuideUI();
+
+if (btnToggleControls) {
+  btnToggleControls.onclick = () => {
+    showControlsGuide = !showControlsGuide;
+    localStorage.setItem('tost_show_controls', String(showControlsGuide));
+    applyControlsGuideUI();
+    btnToggleControls.blur();
+  };
+}
+
 // ---- Settings Popover Wiring ----
 const initGoalPct = Math.round(sound.goalAnthemVolume * 100);
 const initSfxPct = Math.round(sound.sfxVolume * 100);
@@ -1002,7 +1097,36 @@ function maybeSendInput(force = false) {
   }
 }
 
+if (ingameChatForm && ingameChatInput) {
+  ingameChatForm.onsubmit = (e) => {
+    e.preventDefault();
+    const text = ingameChatInput.value.trim();
+    if (text) {
+      send({ type: 'chat', text });
+    }
+    closeGameChat();
+  };
+  ingameChatInput.addEventListener('blur', () => {
+    if (isGameChatOpen) closeGameChat();
+  });
+}
+
 window.addEventListener('keydown', (e) => {
+  if (isInMatch && isGameChatOpen && (e.key === 'Escape' || e.code === 'Escape')) {
+    e.preventDefault();
+    closeGameChat();
+    return;
+  }
+  if (isInMatch && !isGameChatOpen && !isTypingInInput() && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) {
+    e.preventDefault();
+    openGameChat();
+    return;
+  }
+  if (!isInMatch && !screenLobby.classList.contains('hidden') && !isTypingInInput() && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) {
+    e.preventDefault();
+    lobbyChatInput?.focus();
+    return;
+  }
   if (isTypingInInput()) return;
   sound.unlock();
 
@@ -1037,7 +1161,9 @@ window.addEventListener('keydown', (e) => {
       const muted = sound.toggleMute();
       updateMuteUI(muted);
     } else if (e.code === 'KeyH') {
-      hudControls.classList.toggle('hidden');
+      showControlsGuide = !showControlsGuide;
+      localStorage.setItem('tost_show_controls', String(showControlsGuide));
+      applyControlsGuideUI();
     } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
       send({ type: 'quick_chat', slot: Number(e.code.replace('Digit', '')) });
     }

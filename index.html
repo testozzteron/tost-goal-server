@@ -55,6 +55,7 @@
         </select>
       </div>
       <button id="btn-mute-popover" class="btn btn-secondary btn-sm" style="width:100%;">🔊 Sesi Kapat (M)</button>
+      <button id="btn-toggle-controls" class="btn btn-secondary btn-sm" style="width:100%;margin-top:4px;">⌨️ Tuş Rehberi: Açık (H)</button>
     </div>
   </div>
 
@@ -172,6 +173,24 @@
             </div>
             <div id="banned-list" class="player-list"></div>
           </div>
+
+          <div id="lobby-customizer" class="subcard lobby-customizer">
+            <h3>🍞 Tostunu Özelleştir</h3>
+            <label class="field-label">Ekmek Kıvamı</label>
+            <div id="lobby-bread-picker" class="chip-group"></div>
+
+            <label class="field-label">Malzeme / Aksesuar</label>
+            <div id="lobby-topping-picker" class="chip-group"></div>
+
+            <div class="anthem-label-row">
+              <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Gol atınca herkes duyar!)</span></label>
+              <button id="btn-lobby-preview-anthem" class="btn-link" type="button">▶ Dinle</button>
+            </div>
+            <div id="lobby-goal-anthem-picker" class="chip-group"></div>
+
+            <label class="field-label">🎉 Gol Sevinci</label>
+            <div id="lobby-goal-celebration-picker" class="chip-group"></div>
+          </div>
         </div>
 
         <!-- Settings & Chat -->
@@ -230,10 +249,10 @@
           </div>
 
           <div class="subcard chat-card">
-            <h3>Lobi Sohbeti</h3>
+            <h3>💬 Lobi Sohbeti <span class="pill-small">Enter</span></h3>
             <div id="lobby-chat-log" class="chat-log"></div>
             <form id="lobby-chat-form" class="chat-form">
-              <input id="lobby-chat-input" class="text-input" type="text" maxlength="120" placeholder="Mesaj yaz..." />
+              <input id="lobby-chat-input" class="text-input" type="text" maxlength="120" placeholder="Lobiye yaz... (Enter)" />
               <button type="submit" class="btn btn-secondary btn-sm">Gönder</button>
             </form>
           </div>
@@ -277,11 +296,17 @@
     <!-- Quick Chat Feed -->
     <div id="quick-chat-feed" class="quick-chat-feed"></div>
 
+    <!-- In-Game Live Chat Input (Enter to open/send, Esc to close) -->
+    <form id="ingame-chat-form" class="ingame-chat-form hidden">
+      <span class="ingame-chat-badge">💬</span>
+      <input id="ingame-chat-input" class="ingame-chat-input" type="text" maxlength="120" autocomplete="off" placeholder="Mesaj yaz... (Enter: Gönder, Esc: Kapat)" />
+    </form>
+
     <!-- Bottom Left Controls Guide -->
     <div id="hud-controls" class="hud-controls">
       <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint</div>
       <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma</div>
-      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare Kamerası &nbsp;|&nbsp; <kbd>1-4</kbd> Sohbet &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
+      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare &nbsp;|&nbsp; <kbd>ENTER</kbd> Chat &nbsp;|&nbsp; <kbd>1-4</kbd> Hızlı &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
     </div>
 
     <!-- Bottom Right Sprint Stamina & Air Dash Status -->

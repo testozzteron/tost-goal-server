@@ -75,7 +75,7 @@ app.get('/health', (_req, res) => {
 app.use(express.static(__dirname, { index: 'index.html' }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({ server, maxPayload: 8192 });
 
 // 10-second WebSocket keepalive heartbeat so Render's proxy never drops idle lobby connections and dead sockets clear fast
 const HEARTBEAT_INTERVAL_MS = 10000;
@@ -125,6 +125,71 @@ const GLOBAL_BANNED_IPS = new Set(
     .map((s) => normalizeIp(s))
     .filter(Boolean)
 );
+
+// ---- Anti-Spam & Rate-Limit Controls ----
+const MAX_ROOMS = 40;
+const MAX_PLAYERS_PER_ROOM = 16;
+const IP_ROOM_CREATE_WINDOW_MS = 60000;
+const IP_ROOM_CREATE_MAX = 4;
+const MAX_MESSAGES_PER_SEC = 100;
+const ipRoomCreates = new Map(); // ip -> timestamp[]
+
+function canIpCreateRoom(ip) {
+  if (!ip) return true;
+  const now = Date.now();
+  const list = (ipRoomCreates.get(ip) || []).filter((t) => now - t < IP_ROOM_CREATE_WINDOW_MS);
+  if (list.length >= IP_ROOM_CREATE_MAX) {
+    ipRoomCreates.set(ip, list);
+    return false;
+  }
+  list.push(now);
+  ipRoomCreates.set(ip, list);
+  return true;
+}
+
+function notifySpam(client, message) {
+  const now = Date.now();
+  if (now - client.lastSpamNoticeAt < 1100) return;
+  client.lastSpamNoticeAt = now;
+  sendJson(client.ws, { type: 'error', message });
+}
+
+function checkChatSpam(client, cleanText, isQuickChat = false) {
+  const now = Date.now();
+  if (now < client.chatMutedUntil) {
+    const leftSec = Math.max(1, Math.ceil((client.chatMutedUntil - now) / 1000));
+    notifySpam(client, `Spam engeli aktif! ${leftSec} sn bekle. 🔇`);
+    return false;
+  }
+
+  client.chatTimestamps = client.chatTimestamps.filter((t) => now - t < 4500);
+  const tooFast = now - client.lastChatAt < 650;
+  const burstExceeded = client.chatTimestamps.length >= 3;
+  const lower = cleanText.toLowerCase();
+  const isDuplicate = !isQuickChat && lower === client.lastChatText && now - client.lastChatAt < 5000;
+
+  if (tooFast || burstExceeded || isDuplicate) {
+    client.spamStrikes++;
+    if (client.spamStrikes >= 3) {
+      client.chatMutedUntil = now + 8000;
+      client.spamStrikes = 0;
+      client.lastSpamNoticeAt = 0;
+      notifySpam(client, 'Çok hızlı/tekrarlı yazıyorsun! 8 saniye sohbet engeli. 🔇');
+    } else {
+      notifySpam(
+        client,
+        isDuplicate ? 'Aynı mesajı üst üste gönderemezsin! ⏳' : 'Çok hızlı yazıyorsun, biraz yavaş! ⏳'
+      );
+    }
+    return false;
+  }
+
+  client.spamStrikes = Math.max(0, client.spamStrikes - 1);
+  client.lastChatAt = now;
+  if (!isQuickChat) client.lastChatText = lower;
+  client.chatTimestamps.push(now);
+  return true;
+}
 
 function sanitizeSessionId(raw) {
   const s = String(raw || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
@@ -1691,6 +1756,15 @@ wss.on('connection', (ws, req) => {
     sessionId: null,
     replaced: false,
     lastRoomActionAt: 0,
+    lastLobbyActionAt: 0,
+    msgWindowStart: Date.now(),
+    msgCountInWindow: 0,
+    lastChatAt: 0,
+    lastChatText: '',
+    chatTimestamps: [],
+    spamStrikes: 0,
+    chatMutedUntil: 0,
+    lastSpamNoticeAt: 0,
     name: 'KaşarlıTost',
     cosmetic: { bread: 'altin', topping: 'kasar' },
     goalAnthem: 'askin_olayim',
@@ -1708,6 +1782,18 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('message', (raw) => {
+    const nowPacket = Date.now();
+    if (nowPacket - client.msgWindowStart >= 1000) {
+      client.msgWindowStart = nowPacket;
+      client.msgCountInWindow = 0;
+    }
+    client.msgCountInWindow++;
+    if (client.msgCountInWindow > MAX_MESSAGES_PER_SEC) {
+      sendJson(ws, { type: 'error', message: 'Aşırı paket spam tespit edildi, bağlantı kesildi. 🚫' });
+      terminateSocketSafely(ws, 4008, 'rate_limit');
+      return;
+    }
+
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -1738,6 +1824,14 @@ wss.on('connection', (ws, req) => {
         if (now - client.lastRoomActionAt < 400) return;
         client.lastRoomActionAt = now;
         if (msg.sessionId) bindSession(client, msg.sessionId);
+        if (rooms.size >= MAX_ROOMS) {
+          sendJson(ws, { type: 'error', message: 'Sunucuda çok fazla aktif oda var, biraz sonra dene.' });
+          return;
+        }
+        if (!canIpCreateRoom(client.ip)) {
+          sendJson(ws, { type: 'error', message: 'Çok sık oda açıyorsun! 1 dakika içinde en fazla 4 oda açabilirsin. ⏳' });
+          return;
+        }
         leaveCurrentRoom();
         client.name = sanitizeName(msg.name);
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
@@ -1756,6 +1850,14 @@ wss.on('connection', (ws, req) => {
         if (now - client.lastRoomActionAt < 400) return;
         client.lastRoomActionAt = now;
         if (msg.sessionId) bindSession(client, msg.sessionId);
+        if (rooms.size >= MAX_ROOMS) {
+          sendJson(ws, { type: 'error', message: 'Sunucuda çok fazla aktif oda var, biraz sonra dene.' });
+          return;
+        }
+        if (!canIpCreateRoom(client.ip)) {
+          sendJson(ws, { type: 'error', message: 'Çok sık maç açıyorsun! 1 dakika içinde en fazla 4 oda açabilirsin. ⏳' });
+          return;
+        }
         leaveCurrentRoom();
         client.name = sanitizeName(msg.name);
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
@@ -1788,6 +1890,10 @@ wss.on('connection', (ws, req) => {
           sendJson(ws, { type: 'error', message: 'Bu odadan IP ban yediğin için katılamazsın! 🚫' });
           return;
         }
+        if (room.clients.size >= MAX_PLAYERS_PER_ROOM && !room.clients.has(client.id)) {
+          sendJson(ws, { type: 'error', message: `Bu oda dolu! (Maksimum ${MAX_PLAYERS_PER_ROOM} oyuncu)` });
+          return;
+        }
         leaveCurrentRoom();
         client.name = sanitizeName(msg.name);
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
@@ -1808,6 +1914,9 @@ wss.on('connection', (ws, req) => {
       }
 
       case 'switch_team': {
+        const now = Date.now();
+        if (now - client.lastLobbyActionAt < 200) return;
+        client.lastLobbyActionAt = now;
         const room = rooms.get(client.roomCode);
         if (!room || room.phase !== 'lobby') return;
         if (['blue', 'red', 'spectator'].includes(msg.team)) {
@@ -1818,6 +1927,9 @@ wss.on('connection', (ws, req) => {
       }
 
       case 'update_cosmetic': {
+        const now = Date.now();
+        if (now - client.lastLobbyActionAt < 180) return;
+        client.lastLobbyActionAt = now;
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
         if (msg.goalAnthem) client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
         if (msg.goalCelebration) client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
@@ -1835,6 +1947,9 @@ wss.on('connection', (ws, req) => {
       }
 
       case 'update_goal_anthem': {
+        const now = Date.now();
+        if (now - client.lastLobbyActionAt < 180) return;
+        client.lastLobbyActionAt = now;
         client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
         const room = rooms.get(client.roomCode);
         if (room) {
@@ -1846,6 +1961,9 @@ wss.on('connection', (ws, req) => {
       }
 
       case 'update_goal_celebration': {
+        const now = Date.now();
+        if (now - client.lastLobbyActionAt < 180) return;
+        client.lastLobbyActionAt = now;
         client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
         const room = rooms.get(client.roomCode);
         if (room) {
@@ -1917,7 +2035,10 @@ wss.on('connection', (ws, req) => {
       case 'chat': {
         const room = rooms.get(client.roomCode);
         if (!room) return;
-        room.addPlayerChat(client, msg.text);
+        const clean = String(msg.text || '').trim().slice(0, 120);
+        if (!clean) return;
+        if (!checkChatSpam(client, clean, false)) return;
+        room.addPlayerChat(client, clean);
         break;
       }
 
@@ -1926,6 +2047,7 @@ wss.on('connection', (ws, req) => {
         if (!room) return;
         const text = QUICK_CHATS[Number(msg.slot)];
         if (!text) return;
+        if (!checkChatSpam(client, text, true)) return;
         room.broadcast({
           type: 'quick_chat',
           playerId: client.id,
