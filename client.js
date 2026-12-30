@@ -102,6 +102,7 @@ let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
 let isGameChatOpen = false;
+let gameChatOpenedAt = 0;
 let bannerHideTimeout = null;
 let toastHideTimeout = null;
 
@@ -175,12 +176,21 @@ function closeGameChat() {
 function openGameChat() {
   if (!isInMatch || isGameChatOpen || !ingameChatForm || !ingameChatInput) return;
   isGameChatOpen = true;
+  gameChatOpenedAt = performance.now();
   keysDown.clear();
   maybeSendInput(true);
   renderer.exitPointerLockSafe();
   ingameChatForm.classList.remove('hidden');
   ingameChatInput.value = '';
-  ingameChatInput.focus();
+  // Defer focus past the opening Enter keystroke & Pointer Lock release!
+  requestAnimationFrame(() => {
+    if (isGameChatOpen && ingameChatInput) ingameChatInput.focus();
+  });
+  setTimeout(() => {
+    if (isGameChatOpen && ingameChatInput && document.activeElement !== ingameChatInput) {
+      ingameChatInput.focus();
+    }
+  }, 60);
 }
 
 function setScreen(which) {
@@ -1098,31 +1108,64 @@ function maybeSendInput(force = false) {
 }
 
 if (ingameChatForm && ingameChatInput) {
-  ingameChatForm.onsubmit = (e) => {
-    e.preventDefault();
+  const submitGameChat = () => {
+    if (!isGameChatOpen) return;
+    if (performance.now() - gameChatOpenedAt < 120) return;
     const text = ingameChatInput.value.trim();
     if (text) {
       send({ type: 'chat', text });
     }
     closeGameChat();
   };
+
+  ingameChatForm.onsubmit = (e) => {
+    e.preventDefault();
+    submitGameChat();
+  };
+
+  ingameChatInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      e.preventDefault();
+      closeGameChat();
+      return;
+    }
+    if (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+      e.preventDefault();
+      submitGameChat();
+    }
+  });
+
   ingameChatInput.addEventListener('blur', () => {
-    if (isGameChatOpen) closeGameChat();
+    if (isGameChatOpen && performance.now() - gameChatOpenedAt > 250) {
+      closeGameChat();
+    }
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    if (isGameChatOpen && ingameChatInput) {
+      setTimeout(() => {
+        if (isGameChatOpen) ingameChatInput.focus();
+      }, 0);
+    }
   });
 }
 
 window.addEventListener('keydown', (e) => {
   if (isInMatch && isGameChatOpen && (e.key === 'Escape' || e.code === 'Escape')) {
     e.preventDefault();
+    e.stopPropagation();
     closeGameChat();
     return;
   }
-  if (isInMatch && !isGameChatOpen && !isTypingInInput() && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) {
+  const isEnterKey = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter';
+  if (isInMatch && !isGameChatOpen && !isTypingInInput() && (isEnterKey || e.code === 'KeyT') && !e.repeat) {
     e.preventDefault();
+    e.stopPropagation();
     openGameChat();
     return;
   }
-  if (!isInMatch && !screenLobby.classList.contains('hidden') && !isTypingInInput() && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) {
+  if (!isInMatch && !screenLobby.classList.contains('hidden') && !isTypingInInput() && isEnterKey && !e.repeat) {
     e.preventDefault();
     lobbyChatInput?.focus();
     return;
