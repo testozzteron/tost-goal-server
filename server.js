@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -52,7 +53,8 @@ const BLOCKED_STATIC_PATHS = new Set([
   '/package-lock.json',
   '/render.yaml',
   '/readme.md',
-  '/.gitignore'
+  '/.gitignore',
+  '/leaderboard.json'
 ]);
 
 app.use((req, res, next) => {
@@ -67,12 +69,211 @@ app.use((req, res, next) => {
   return next();
 });
 
+// ---- Persistent Nickname Goal Leaderboard (Supabase + Local Fallback) ----
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const SUPABASE_KEY = (
+  process.env.SUPABASE_SERVICE_KEY ||
+  process.env.SUPABASE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  ''
+).trim();
+const SUPABASE_TABLE = (process.env.SUPABASE_LEADERBOARD_TABLE || 'goal_leaderboard').trim();
+const supabaseEnabled = Boolean(SUPABASE_URL && SUPABASE_KEY);
+
+const LEADERBOARD_FILE = process.env.LEADERBOARD_FILE || path.join(__dirname, 'leaderboard.json');
+const leaderboardMap = new Map();
+let leaderboardSaveTimer = null;
+let lastSupabaseSyncAt = 0;
+
+function supabaseHeaders(extra = {}) {
+  const headers = {
+    apikey: SUPABASE_KEY,
+    'Content-Type': 'application/json',
+    ...extra
+  };
+  // Legacy JWT keys (eyJ...) also use Authorization: Bearer; new sb_secret_ keys use apikey only
+  if (SUPABASE_KEY.split('.').length === 3) {
+    headers.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return headers;
+}
+
+function broadcastLeaderboardToAll() {
+  if (typeof wss === 'undefined' || !wss?.clients) return;
+  const raw = JSON.stringify({
+    type: 'leaderboard_update',
+    leaderboard: getTopLeaderboard(10),
+    storage: supabaseEnabled ? 'supabase' : 'local'
+  });
+  for (const wsClient of wss.clients) {
+    if (wsClient.readyState === 1) {
+      wsClient.send(raw);
+    }
+  }
+}
+
+async function syncLeaderboardFromSupabase(force = false) {
+  if (!supabaseEnabled) return;
+  const now = Date.now();
+  if (!force && now - lastSupabaseSyncAt < 8000) return;
+  lastSupabaseSyncAt = now;
+  try {
+    const url = `${SUPABASE_URL}/rest/v1/${encodeURIComponent(SUPABASE_TABLE)}?select=nick_key,name,goals,updated_at&order=goals.desc,updated_at.desc&limit=100`;
+    const res = await fetch(url, { headers: supabaseHeaders() });
+    if (!res.ok) {
+      console.warn(`[Supabase] Sync HTTP ${res.status}`);
+      return;
+    }
+    const rows = await res.json();
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (!row || typeof row.name !== 'string') continue;
+      const cleanName = row.name.trim().slice(0, 18);
+      const key = String(row.nick_key || cleanName.toLowerCase()).trim().toLowerCase();
+      const goals = Math.max(0, Math.floor(Number(row.goals) || 0));
+      if (!key || !cleanName || goals <= 0) continue;
+      const existing = leaderboardMap.get(key);
+      const updatedMs = row.updated_at ? Date.parse(row.updated_at) || now : now;
+      if (!existing || goals >= existing.goals) {
+        leaderboardMap.set(key, { name: cleanName, goals, lastAt: updatedMs });
+      }
+    }
+  } catch (err) {
+    console.warn('[Supabase] Sync error:', err?.message || err);
+  }
+}
+
+async function persistGoalToSupabase(key, cleanName, fallbackGoals) {
+  if (!supabaseEnabled) return;
+  try {
+    // 1. Try atomic RPC increment_goal_leaderboard(p_nick_key, p_display_name)
+    const rpcRes = await fetch(`${SUPABASE_URL}/rest/v1/rpc/increment_goal_leaderboard`, {
+      method: 'POST',
+      headers: supabaseHeaders(),
+      body: JSON.stringify({ p_nick_key: key, p_display_name: cleanName })
+    });
+    if (rpcRes.ok) {
+      const data = await rpcRes.json().catch(() => null);
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && typeof row.goals === 'number') {
+        const cur = leaderboardMap.get(key);
+        if (!cur || row.goals > cur.goals) {
+          leaderboardMap.set(key, { name: cleanName, goals: row.goals, lastAt: Date.now() });
+          broadcastLeaderboardToAll();
+        }
+      }
+      return;
+    }
+
+    // 2. Fallback: direct table upsert if RPC function wasn't created yet
+    const upsertUrl = `${SUPABASE_URL}/rest/v1/${encodeURIComponent(SUPABASE_TABLE)}?on_conflict=nick_key`;
+    const upRes = await fetch(upsertUrl, {
+      method: 'POST',
+      headers: supabaseHeaders({ Prefer: 'resolution=merge-duplicates,return=representation' }),
+      body: JSON.stringify({
+        nick_key: key,
+        name: cleanName,
+        goals: fallbackGoals,
+        updated_at: new Date().toISOString()
+      })
+    });
+    if (!upRes.ok) {
+      console.warn(`[Supabase] Upsert HTTP ${upRes.status}`);
+    }
+  } catch (err) {
+    console.warn('[Supabase] Persist error:', err?.message || err);
+  }
+}
+
 app.get('/health', (_req, res) => {
   res.status(200).json({
     ok: true,
     rooms: rooms.size,
     players: wss.clients.size,
-    uptimeSec: Math.round(process.uptime())
+    uptimeSec: Math.round(process.uptime()),
+    supabaseLeaderboard: supabaseEnabled
+  });
+});
+
+function loadLeaderboard() {
+  try {
+    if (!fs.existsSync(LEADERBOARD_FILE)) return;
+    const raw = fs.readFileSync(LEADERBOARD_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    for (const entry of parsed) {
+      if (!entry || typeof entry.name !== 'string') continue;
+      const cleanName = entry.name.trim().slice(0, 18);
+      const goals = Math.max(0, Math.floor(Number(entry.goals) || 0));
+      if (!cleanName || goals <= 0) continue;
+      leaderboardMap.set(cleanName.toLowerCase(), {
+        name: cleanName,
+        goals,
+        lastAt: Number(entry.lastAt) || Date.now()
+      });
+    }
+  } catch {
+    // Ignore corrupt or missing leaderboard file
+  }
+}
+
+function saveLeaderboardDebounced() {
+  if (leaderboardSaveTimer) return;
+  leaderboardSaveTimer = setTimeout(() => {
+    leaderboardSaveTimer = null;
+    try {
+      const arr = Array.from(leaderboardMap.values())
+        .sort((a, b) => b.goals - a.goals || b.lastAt - a.lastAt)
+        .slice(0, 200);
+      fs.writeFile(LEADERBOARD_FILE, JSON.stringify(arr, null, 2), 'utf8', () => {});
+    } catch {
+      // Ignore write errors on read-only filesystems
+    }
+  }, 1200);
+}
+
+function getTopLeaderboard(limit = 10) {
+  return Array.from(leaderboardMap.values())
+    .sort((a, b) => b.goals - a.goals || b.lastAt - a.lastAt)
+    .slice(0, limit)
+    .map((entry, idx) => ({
+      rank: idx + 1,
+      name: entry.name,
+      goals: entry.goals
+    }));
+}
+
+function recordLeaderboardGoal(displayName) {
+  const cleanName = String(displayName || '').trim().slice(0, 18);
+  if (!cleanName) return;
+  const key = cleanName.toLowerCase();
+  const prev = leaderboardMap.get(key);
+  const nextGoals = (prev ? prev.goals : 0) + 1;
+  leaderboardMap.set(key, {
+    name: cleanName,
+    goals: nextGoals,
+    lastAt: Date.now()
+  });
+  broadcastLeaderboardToAll();
+  if (supabaseEnabled) {
+    persistGoalToSupabase(key, cleanName, nextGoals);
+  } else {
+    saveLeaderboardDebounced();
+  }
+}
+
+loadLeaderboard();
+if (supabaseEnabled) {
+  syncLeaderboardFromSupabase(true).then(() => {
+    console.log(`🗄️  Supabase Gol Krallığı aktif! (${leaderboardMap.size} oyuncu yüklendi)`);
+  });
+}
+
+app.get('/api/leaderboard', async (_req, res) => {
+  if (supabaseEnabled) await syncLeaderboardFromSupabase(false);
+  res.status(200).json({
+    leaderboard: getTopLeaderboard(10),
+    storage: supabaseEnabled ? 'supabase' : 'local'
   });
 });
 
@@ -318,6 +519,7 @@ class Room {
     this.phaseTimer = 0;
     this.overtime = false;
     this.scores = { blue: 0, red: 0 };
+    this.goalWalls = { blue: 0, red: 0 };
     this.winner = null;
     this.lastGoalInfo = null;
     this.entities = new Map();
@@ -366,6 +568,8 @@ class Room {
       vy: 0,
       vz: 0,
       fireTimer: 0,
+      freezeTimer: 0,
+      freezeTeam: null,
       lastTouchedBy: null,
       lastTouchedName: null,
       lastTouchedTeam: null,
@@ -712,6 +916,39 @@ class Room {
       return;
     }
 
+    // Instant-cast Freeze Ball!
+    if (ent.powerupHeld === 'cheese_freeze') {
+      this.ball.freezeTimer = def.duration;
+      this.ball.freezeTeam = ent.team;
+      this.ball.vx = 0;
+      this.ball.vy = 0;
+      this.ball.vz = 0;
+      ent.powerupHeld = null;
+      this.events.push({
+        type: 'ball_frozen',
+        id: ent.id,
+        name: ent.name,
+        team: ent.team,
+        x: this.ball.x,
+        y: this.ball.y,
+        z: this.ball.z
+      });
+      return;
+    }
+
+    // Instant-cast Goal Cheese Wall!
+    if (ent.powerupHeld === 'cheese_wall') {
+      this.goalWalls[ent.team] = def.duration;
+      ent.powerupHeld = null;
+      this.events.push({
+        type: 'goal_wall_up',
+        id: ent.id,
+        name: ent.name,
+        team: ent.team
+      });
+      return;
+    }
+
     ent.powerupActive = ent.powerupHeld;
     ent.powerupTimer = def.duration;
     ent.powerupHeld = null;
@@ -730,6 +967,7 @@ class Room {
   startMatch() {
     this.applyArenaFromSettings();
     this.scores = { blue: 0, red: 0 };
+    this.goalWalls = { blue: 0, red: 0 };
     this.timer = this.settings.durationSec;
     this.overtime = false;
     this.winner = null;
@@ -818,6 +1056,7 @@ class Room {
     this.phaseTimer = 3.0;
     this.lastCountdownDigit = 4;
     this.ball = this.createBall();
+    this.goalWalls = { blue: 0, red: 0 };
     this.replayBuffer = [];
     this.replayFrames = [];
     this.replayCursor = 0;
@@ -1007,7 +1246,8 @@ class Room {
         vx: Math.round(this.ball.vx * 100) / 100,
         vy: Math.round(this.ball.vy * 100) / 100,
         vz: Math.round(this.ball.vz * 100) / 100,
-        ...(this.ball.fireTimer > 0 ? { fire: 1 } : {})
+        ...(this.ball.fireTimer > 0 ? { fire: 1 } : {}),
+        ...(this.ball.freezeTimer > 0 ? { frozen: 1 } : {})
       },
       players
     });
@@ -1263,7 +1503,9 @@ class Room {
   }
 
   stepPhysics(dt, isCelebration) {
-    // 1. Update boost pads
+    // 1. Update boost pads & goal cheese walls
+    if (this.goalWalls.blue > 0) this.goalWalls.blue = Math.max(0, this.goalWalls.blue - dt);
+    if (this.goalWalls.red > 0) this.goalWalls.red = Math.max(0, this.goalWalls.red - dt);
     for (const pad of this.pads) {
       if (!pad.active) {
         pad.respawnTimer -= dt;
@@ -1340,21 +1582,28 @@ class Room {
 
       // Bot auto-activation of held power-ups
       if (p.isBot && !isCelebration && p.powerupHeld && p.stunTimer <= 0) {
-        if (p.powerupHeld === 'giant' || p.powerupHeld === 'shrink_curse') {
+        if (p.powerupHeld === 'giant' || p.powerupHeld === 'shrink_curse' || p.powerupHeld === 'butter_turbo') {
           this.activatePowerup(p);
         } else if (p.powerupHeld === 'flame_shot') {
           if (Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < 22) {
+            this.activatePowerup(p);
+          }
+        } else if (p.powerupHeld === 'stun_dash') {
+          if (Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < 18) {
             this.activatePowerup(p);
           }
         } else if (p.powerupHeld === 'magnet') {
           if (Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < POWERUPS.magnet.radius) {
             this.activatePowerup(p);
           }
-        } else if (p.powerupHeld === 'stun_dash') {
-          const hasCloseEnemy = entityList.some(
-            (o) => o.team !== p.team && Math.hypot(o.x - p.x, o.z - p.z) < 18
-          );
-          if (hasCloseEnemy) this.activatePowerup(p);
+        } else if (p.powerupHeld === 'cheese_freeze') {
+          const towardOwn = p.team === 'blue' ? this.ball.vz < -12 : this.ball.vz > 12;
+          if (towardOwn || Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < 22) {
+            this.activatePowerup(p);
+          }
+        } else if (p.powerupHeld === 'cheese_wall') {
+          const inOwnHalf = p.team === 'blue' ? this.ball.z < -8 : this.ball.z > 8;
+          if (inOwnHalf) this.activatePowerup(p);
         }
       }
 
@@ -1449,9 +1698,13 @@ class Room {
         });
       }
 
-      // Sprint (Shift)
+      // Sprint (Shift) + Butter Turbo infinite stamina!
+      const isTurbo = p.powerupActive === 'butter_turbo';
       const wantsSprint = Boolean(input.sprint) && clampedMag > 0.05;
-      if (wantsSprint && (p.sprinting ? p.stamina > 0 : p.stamina >= PLAYER.staminaMinToStart)) {
+      if (isTurbo) {
+        p.stamina = PLAYER.maxStamina;
+        p.sprinting = wantsSprint || clampedMag > 0.05;
+      } else if (wantsSprint && (p.sprinting ? p.stamina > 0 : p.stamina >= PLAYER.staminaMinToStart)) {
         p.sprinting = true;
         p.stamina = Math.max(0, p.stamina - PLAYER.staminaDrain * dt);
         p.staminaRegenWait = PLAYER.staminaRegenDelay;
@@ -1473,14 +1726,15 @@ class Room {
         p.vz *= drag;
         p.sliding = false;
       } else {
-        const targetSpeed = p.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
+        const turboMult = isTurbo ? POWERUPS.butter_turbo.speedMult : 1.0;
+        const targetSpeed = (p.sprinting ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * turboMult;
         const speedXZ = Math.hypot(p.vx, p.vz);
 
         if (p.grounded) {
           if (clampedMag > 0.05) {
             const targetVx = moveX * targetSpeed;
             const targetVz = moveZ * targetSpeed;
-            let accel = p.sprinting ? PLAYER.sprintAccel : PLAYER.groundAccel;
+            let accel = (p.sprinting ? PLAYER.sprintAccel : PLAYER.groundAccel) * (isTurbo ? 1.35 : 1.0);
             const velDotMove = speedXZ > 0.5 ? (p.vx * moveX + p.vz * moveZ) / (speedXZ * clampedMag) : 1;
             if (velDotMove < 0) accel *= 1.35;
 
@@ -1575,7 +1829,7 @@ class Room {
       }
     }
 
-    // 3. Player-vs-Player bumps + Giant weight + Şok Dashi Stun!
+    // 3. Player-vs-Player bumps + Giant/Shrunk mass!
     for (let i = 0; i < entityList.length; i++) {
       for (let j = i + 1; j < entityList.length; j++) {
         const a = entityList[i];
@@ -1592,154 +1846,121 @@ class Room {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz);
+        const bodyDist = rA + rB;
 
-        const aShock = !isCelebration && a.team !== b.team && a.powerupActive === 'stun_dash' && a.dashTimer > 0;
-        const bShock = !isCelebration && a.team !== b.team && b.powerupActive === 'stun_dash' && b.dashTimer > 0;
-        const minDist = rA + rB + (aShock || bShock ? 0.95 : 0);
-
-        if (dist > 0.001 && dist < minDist) {
+        if (dist > 0.001 && dist < bodyDist) {
           const nx = dx / dist;
           const nz = dz / dist;
-          const bodyDist = rA + rB;
-          if (dist < bodyDist) {
-            const overlap = (bodyDist - dist) * 0.5;
-            a.x -= nx * overlap;
-            a.z -= nz * overlap;
-            b.x += nx * overlap;
-            b.z += nz * overlap;
+          const overlap = (bodyDist - dist) * 0.5;
+          a.x -= nx * overlap;
+          a.z -= nz * overlap;
+          b.x += nx * overlap;
+          b.z += nz * overlap;
 
-            const rvx = b.vx - a.vx;
-            const rvz = b.vz - a.vz;
-            const relNormal = rvx * nx + rvz * nz;
-            if (relNormal < 0) {
-              const impulse = -relNormal * 0.75;
-              const aDashBonus = a.dashTimer > 0 ? 10 : 0;
-              const bDashBonus = b.dashTimer > 0 ? 10 : 0;
-              const aMass = a.powerupActive === 'giant' ? 1.55 : a.shrinkTimer > 0 ? 0.65 : 1.0;
-              const bMass = b.powerupActive === 'giant' ? 1.55 : b.shrinkTimer > 0 ? 0.65 : 1.0;
-              a.vx -= nx * ((impulse + bDashBonus) * (bMass / aMass));
-              a.vz -= nz * ((impulse + bDashBonus) * (bMass / aMass));
-              b.vx += nx * ((impulse + aDashBonus) * (aMass / bMass));
-              b.vz += nz * ((impulse + aDashBonus) * (aMass / bMass));
-            }
-          }
-
-          if (aShock && b.stunTimer <= 0.3) {
-            b.stunTimer = POWERUPS.stun_dash.stunDuration;
-            b.vx += nx * 16;
-            b.vz += nz * 16;
-            b.vy = Math.max(b.vy, 5.5);
-            b.grounded = false;
-            a.stuns = (a.stuns || 0) + 1;
-            this.statsVersion++;
-            this.events.push({
-              type: 'player_stunned',
-              id: b.id,
-              byId: a.id,
-              name: b.name,
-              byName: a.name,
-              x: b.x,
-              y: b.y + 1.2,
-              z: b.z
-            });
-          }
-          if (bShock && a.stunTimer <= 0.3) {
-            a.stunTimer = POWERUPS.stun_dash.stunDuration;
-            a.vx -= nx * 16;
-            a.vz -= nz * 16;
-            a.vy = Math.max(a.vy, 5.5);
-            a.grounded = false;
-            b.stuns = (b.stuns || 0) + 1;
-            this.statsVersion++;
-            this.events.push({
-              type: 'player_stunned',
-              id: a.id,
-              byId: b.id,
-              name: a.name,
-              byName: b.name,
-              x: a.x,
-              y: a.y + 1.2,
-              z: a.z
-            });
+          const rvx = b.vx - a.vx;
+          const rvz = b.vz - a.vz;
+          const relNormal = rvx * nx + rvz * nz;
+          if (relNormal < 0) {
+            const impulse = -relNormal * 0.75;
+            const aDashBonus = a.dashTimer > 0 ? 10 : 0;
+            const bDashBonus = b.dashTimer > 0 ? 10 : 0;
+            const aMass = a.powerupActive === 'giant' ? 1.55 : a.shrinkTimer > 0 ? 0.65 : 1.0;
+            const bMass = b.powerupActive === 'giant' ? 1.55 : b.shrinkTimer > 0 ? 0.65 : 1.0;
+            a.vx -= nx * ((impulse + bDashBonus) * (bMass / aMass));
+            a.vz -= nz * ((impulse + bDashBonus) * (bMass / aMass));
+            b.vx += nx * ((impulse + aDashBonus) * (aMass / bMass));
+            b.vz += nz * ((impulse + aDashBonus) * (aMass / bMass));
           }
         }
       }
     }
 
-    // 4. Step Kaşar Cheese Ball (+ Kaşar Mıknatısı magnetic pull & Flame Shot timer!)
+    // 4. Step Kaşar Cheese Ball (+ Magnet pull, Flame Shot timer & Freeze Ball!)
     const ball = this.ball;
     if (ball.fireTimer > 0) {
       ball.fireTimer = Math.max(0, ball.fireTimer - dt);
     }
-    if (!isCelebration) {
-      for (const p of entityList) {
-        if (p.powerupActive !== 'magnet' || p.stunTimer > 0) continue;
-        const tx = p.x + Math.sin(p.yaw) * 1.4;
-        const ty = p.y + 1.8;
-        const tz = p.z + Math.cos(p.yaw) * 1.4;
-        const dx = tx - ball.x;
-        const dy = ty - ball.y;
-        const dz = tz - ball.z;
-        const dist = Math.hypot(dx, dy, dz);
-        if (dist > 0.5 && dist < POWERUPS.magnet.radius) {
-          const falloff = 0.45 + 0.55 * (1 - dist / POWERUPS.magnet.radius);
-          const pull = POWERUPS.magnet.pullAccel * falloff * dt;
-          ball.vx += (dx / dist) * pull;
-          ball.vy += (dy / dist) * pull * 0.42;
-          ball.vz += (dz / dist) * pull;
-          const spd = Math.hypot(ball.vx, ball.vy, ball.vz);
-          if (spd > BALL.maxSpeed) {
-            const sc = BALL.maxSpeed / spd;
-            ball.vx *= sc;
-            ball.vy *= sc;
-            ball.vz *= sc;
+    if (ball.freezeTimer > 0) {
+      ball.freezeTimer = Math.max(0, ball.freezeTimer - dt);
+      if (ball.freezeTimer <= 0) {
+        ball.freezeTeam = null;
+      } else {
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.vz = 0;
+      }
+    }
+    if (ball.freezeTimer <= 0) {
+      if (!isCelebration) {
+        for (const p of entityList) {
+          if (p.powerupActive !== 'magnet' || p.stunTimer > 0) continue;
+          const tx = p.x + Math.sin(p.yaw) * 1.4;
+          const ty = p.y + 1.8;
+          const tz = p.z + Math.cos(p.yaw) * 1.4;
+          const dx = tx - ball.x;
+          const dy = ty - ball.y;
+          const dz = tz - ball.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist > 0.5 && dist < POWERUPS.magnet.radius) {
+            const falloff = 0.45 + 0.55 * (1 - dist / POWERUPS.magnet.radius);
+            const pull = POWERUPS.magnet.pullAccel * falloff * dt;
+            ball.vx += (dx / dist) * pull;
+            ball.vy += (dy / dist) * pull * 0.42;
+            ball.vz += (dz / dist) * pull;
+            const spd = Math.hypot(ball.vx, ball.vy, ball.vz);
+            if (spd > BALL.maxSpeed) {
+              const sc = BALL.maxSpeed / spd;
+              ball.vx *= sc;
+              ball.vy *= sc;
+              ball.vz *= sc;
+            }
           }
         }
       }
-    }
-    ball.vy -= BALL.gravity * dt;
-    ball.x += ball.vx * dt;
-    ball.y += ball.vy * dt;
-    ball.z += ball.vz * dt;
+      ball.vy -= BALL.gravity * dt;
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+      ball.z += ball.vz * dt;
 
-    if (ball.y <= BALL.radius) {
-      ball.y = BALL.radius;
-      if (ball.vy < -5.5) {
-        this.events.push({ type: 'ball_bounce', x: ball.x, z: ball.z, intensity: Math.min(1, Math.abs(ball.vy) / 18) });
-      }
-      if (ball.vy < -BALL.bounceStopVy) {
-        ball.vy = -ball.vy * BALL.groundBounce;
-      } else {
-        ball.vy = 0;
-      }
-      const gDrag = Math.pow(BALL.groundDrag, dt * 60);
-      ball.vx *= gDrag;
-      ball.vz *= gDrag;
-
-      const hSpeed = Math.hypot(ball.vx, ball.vz);
-      if (hSpeed > 0) {
-        const nextSpeed = Math.max(0, hSpeed - BALL.rollingDecel * dt);
-        if (nextSpeed < BALL.stopSpeed) {
-          ball.vx = 0;
-          ball.vz = 0;
-        } else {
-          const ratio = nextSpeed / hSpeed;
-          ball.vx *= ratio;
-          ball.vz *= ratio;
+      if (ball.y <= BALL.radius) {
+        ball.y = BALL.radius;
+        if (ball.vy < -5.5) {
+          this.events.push({ type: 'ball_bounce', x: ball.x, z: ball.z, intensity: Math.min(1, Math.abs(ball.vy) / 18) });
         }
+        if (ball.vy < -BALL.bounceStopVy) {
+          ball.vy = -ball.vy * BALL.groundBounce;
+        } else {
+          ball.vy = 0;
+        }
+        const gDrag = Math.pow(BALL.groundDrag, dt * 60);
+        ball.vx *= gDrag;
+        ball.vz *= gDrag;
+
+        const hSpeed = Math.hypot(ball.vx, ball.vz);
+        if (hSpeed > 0) {
+          const nextSpeed = Math.max(0, hSpeed - BALL.rollingDecel * dt);
+          if (nextSpeed < BALL.stopSpeed) {
+            ball.vx = 0;
+            ball.vz = 0;
+          } else {
+            const ratio = nextSpeed / hSpeed;
+            ball.vx *= ratio;
+            ball.vz *= ratio;
+          }
+        }
+      } else {
+        const aDrag = Math.pow(BALL.airDrag, dt * 60);
+        ball.vx *= aDrag;
+        ball.vz *= aDrag;
       }
-    } else {
-      const aDrag = Math.pow(BALL.airDrag, dt * 60);
-      ball.vx *= aDrag;
-      ball.vz *= aDrag;
-    }
 
-    if (ball.y > this.arena.height - BALL.radius) {
-      ball.y = this.arena.height - BALL.radius;
-      if (ball.vy > 0) ball.vy = -ball.vy * BALL.wallBounce;
-    }
+      if (ball.y > this.arena.height - BALL.radius) {
+        ball.y = this.arena.height - BALL.radius;
+        if (ball.vy > 0) ball.vy = -ball.vy * BALL.wallBounce;
+      }
 
-    this.resolveArenaBounds(ball, BALL.radius, BALL.radius * 2, BALL.wallBounce, true);
+      this.resolveArenaBounds(ball, BALL.radius, BALL.radius * 2, BALL.wallBounce, true);
+    }
 
     // 5. Player-vs-Ball collisions (Giant Toast, Flame Shot, Shrink Curse + Shot/Save stats!)
     if (!isCelebration) {
@@ -1766,6 +1987,23 @@ class Room {
           const ny = dy / dist;
           const nz = dz / dist;
           const overlap = minDist - dist;
+
+          // Frozen ball interaction: caster's team shatters ice for free shot; enemies chip away at freeze!
+          if (ball.freezeTimer > 0) {
+            if (p.team === ball.freezeTeam) {
+              ball.freezeTimer = 0;
+              ball.freezeTeam = null;
+              this.events.push({ type: 'ball_unfreeze', x: ball.x, y: ball.y, z: ball.z });
+            } else {
+              ball.freezeTimer = Math.max(0, ball.freezeTimer - 0.85);
+              p.x -= nx * overlap;
+              p.z -= nz * overlap;
+              p.vx = -nx * 8;
+              p.vz = -nz * 8;
+              this.events.push({ type: 'ball_hit', id: p.id, x: ball.x, y: ball.y, z: ball.z, intensity: 0.35 });
+              continue;
+            }
+          }
 
           ball.x += nx * overlap;
           ball.y = Math.max(BALL.radius, ball.y + ny * overlap);
@@ -1813,7 +2051,7 @@ class Room {
             if (isFlame) {
               p.powerupActive = null;
               p.powerupTimer = 0;
-              ball.fireTimer = POWERUPS.flame_shot.fireDuration;
+              ball.fireTimer = POWERUPS.flame_shot.fireDuration || 2.4;
               this.events.push({
                 type: 'flame_shot',
                 id: p.id,
@@ -1823,6 +2061,50 @@ class Room {
                 y: ball.y,
                 z: ball.z
               });
+            }
+
+            // NEW Şok Dashi: hitting the ball unleashes an Electric AoE Shockwave around the ball!
+            if (p.powerupActive === 'stun_dash') {
+              p.powerupActive = null;
+              p.powerupTimer = 0;
+              const shockR = POWERUPS.stun_dash.shockRadius || 18.0;
+              this.events.push({
+                type: 'ball_shockwave',
+                id: p.id,
+                name: p.name,
+                team: p.team,
+                x: ball.x,
+                y: ball.y,
+                z: ball.z,
+                radius: shockR
+              });
+              for (const other of entityList) {
+                if (other.team === p.team) continue;
+                const sdx = other.x - ball.x;
+                const sdz = other.z - ball.z;
+                const sDist = Math.hypot(sdx, sdz);
+                if (sDist <= shockR && Math.abs(other.y - ball.y) < 12) {
+                  other.stunTimer = POWERUPS.stun_dash.stunDuration;
+                  const snx = sDist > 0.01 ? sdx / sDist : 1;
+                  const snz = sDist > 0.01 ? sdz / sDist : 0;
+                  other.vx += snx * 18;
+                  other.vz += snz * 18;
+                  other.vy = Math.max(other.vy, 6.5);
+                  other.grounded = false;
+                  p.stuns = (p.stuns || 0) + 1;
+                  this.statsVersion++;
+                  this.events.push({
+                    type: 'player_stunned',
+                    id: other.id,
+                    byId: p.id,
+                    name: other.name,
+                    byName: p.name,
+                    x: other.x,
+                    y: other.y + 1.2,
+                    z: other.z
+                  });
+                }
+              }
             }
 
             // Assist chain tracking
@@ -1907,6 +2189,21 @@ class Room {
     const nearEndWall = Math.abs(body.z) > hl - rBot - 1.5;
 
     if (inGoalMouthX && inGoalMouthY && nearEndWall) {
+      // Kaşar Duvarı (Goal Cheese Wall) blocks incoming ball at the goal line!
+      if (isBall) {
+        if (body.z < -(hl - radius - 0.5) && this.goalWalls.blue > 0) {
+          body.z = -(hl - radius - 0.5);
+          body.vz = Math.max(16, Math.abs(body.vz) * 1.15);
+          this.events.push({ type: 'goal_wall_block', team: 'blue', x: body.x, y: body.y, z: body.z });
+          return;
+        }
+        if (body.z > hl - radius - 0.5 && this.goalWalls.red > 0) {
+          body.z = hl - radius - 0.5;
+          body.vz = -Math.max(16, Math.abs(body.vz) * 1.15);
+          this.events.push({ type: 'goal_wall_block', team: 'red', x: body.x, y: body.y, z: body.z });
+          return;
+        }
+      }
       const signZ = body.z >= 0 ? 1 : -1;
       const maxZ = hl + gd - radius;
       if (Math.abs(body.z) > maxZ) {
@@ -2061,6 +2358,9 @@ class Room {
         scorer.goals++;
         scorer.goalStreak = (scorer.goalStreak || 0) + 1;
         scorer.onFire = scorer.goalStreak >= 2;
+        if (!scorer.isBot) {
+          recordLeaderboardGoal(scorer.name);
+        }
       }
       if (
         ball.prevTouchedBy &&
@@ -2213,13 +2513,18 @@ class Room {
         vx: Math.round(this.ball.vx * 100) / 100,
         vy: Math.round(this.ball.vy * 100) / 100,
         vz: Math.round(this.ball.vz * 100) / 100,
-        ...(this.ball.fireTimer > 0 ? { fire: 1 } : {})
+        ...(this.ball.fireTimer > 0 ? { fire: 1 } : {}),
+        ...(this.ball.freezeTimer > 0 ? { frozen: 1 } : {})
       },
       players,
       pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
       pbox: this.settings.powerupsEnabled
         ? { a: this.powerupBox.active ? 1 : 0, t: this.powerupBox.active ? 0 : Math.max(0, Math.ceil(this.powerupBox.nextSpawnIn)) }
         : null,
+      gw:
+        this.goalWalls.blue > 0 || this.goalWalls.red > 0
+          ? { b: Math.round(this.goalWalls.blue * 10) / 10, r: Math.round(this.goalWalls.red * 10) / 10 }
+          : null,
       arenaConfig: { mapSize: this.settings.mapSize, goalSize: this.settings.goalSize },
       celebration: this.phase === 'goal_celebration' ? (this.lastGoalInfo?.celebration || null) : null,
       events: this.events
@@ -2290,7 +2595,9 @@ wss.on('connection', (ws, req) => {
     type: 'welcome',
     id: client.id,
     lobbies: getPublicLobbies(),
-    goalAnthems: getGoalAnthems()
+    goalAnthems: getGoalAnthems(),
+    leaderboard: getTopLeaderboard(10),
+    leaderboardStorage: supabaseEnabled ? 'supabase' : 'local'
   });
 
   ws.on('message', (raw) => {
@@ -2328,6 +2635,25 @@ wss.on('connection', (ws, req) => {
 
       case 'list_lobbies': {
         sendJson(ws, { type: 'lobbies_list', lobbies: getPublicLobbies() });
+        break;
+      }
+
+      case 'get_leaderboard': {
+        if (supabaseEnabled) {
+          syncLeaderboardFromSupabase(false).then(() => {
+            sendJson(ws, {
+              type: 'leaderboard_update',
+              leaderboard: getTopLeaderboard(10),
+              storage: 'supabase'
+            });
+          });
+        } else {
+          sendJson(ws, {
+            type: 'leaderboard_update',
+            leaderboard: getTopLeaderboard(10),
+            storage: 'local'
+          });
+        }
         break;
       }
 
@@ -2421,7 +2747,7 @@ wss.on('connection', (ws, req) => {
 
       case 'leave_lobby': {
         leaveCurrentRoom();
-        sendJson(ws, { type: 'left_lobby', lobbies: getPublicLobbies() });
+        sendJson(ws, { type: 'left_lobby', lobbies: getPublicLobbies(), leaderboard: getTopLeaderboard(10) });
         break;
       }
 

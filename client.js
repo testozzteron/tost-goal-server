@@ -24,6 +24,9 @@ const lobbyGoalCelebrationPicker = document.getElementById('lobby-goal-celebrati
 const btnLobbyPreviewAnthem = document.getElementById('btn-lobby-preview-anthem');
 const inputRoomCode = document.getElementById('input-room-code');
 const publicLobbiesList = document.getElementById('public-lobbies-list');
+const leaderboardListEl = document.getElementById('leaderboard-list');
+const btnRefreshLeaderboard = document.getElementById('btn-refresh-leaderboard');
+const serverStatusPill = document.getElementById('server-status-pill');
 
 const lobbyCodeEl = document.getElementById('lobby-code');
 const lobbyLiveBadge = document.getElementById('lobby-live-badge');
@@ -118,6 +121,7 @@ let isUnloading = false;
 let currentLobby = null;
 let currentRoster = {};
 let latestLiveStats = [];
+let latestLeaderboard = [];
 let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
@@ -281,7 +285,12 @@ function renderCosmeticPickers() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `chip ${profile.cosmetic.bread === b.id ? 'active' : ''}`;
-      btn.textContent = b.label;
+      const dot = document.createElement('span');
+      dot.className = 'bread-dot';
+      dot.style.background = b.crumb;
+      dot.style.borderColor = b.crust;
+      btn.appendChild(dot);
+      btn.appendChild(document.createTextNode(b.label));
       btn.onclick = () => {
         profile.cosmetic.bread = b.id;
         localStorage.setItem('tost_bread', b.id);
@@ -374,7 +383,44 @@ if (btnLobbyPreviewAnthem) btnLobbyPreviewAnthem.onclick = handlePreviewAnthemCl
 inputName.addEventListener('input', () => {
   profile.name = inputName.value.trim() || 'KaşarlıTost';
   localStorage.setItem('tost_name', profile.name);
+  renderLeaderboard(latestLeaderboard);
 });
+
+// ---- Top 10 Goal Leaderboard ----
+function renderLeaderboard(list) {
+  latestLeaderboard = Array.isArray(list) ? list : [];
+  if (!leaderboardListEl) return;
+  leaderboardListEl.innerHTML = '';
+  if (latestLeaderboard.length === 0) {
+    leaderboardListEl.innerHTML = '<div class="empty-note">Henüz gol atan yok — ilk gol kralı sen ol! ⚽</div>';
+    return;
+  }
+  const myNorm = (profile.name || '').trim().toLowerCase();
+  const medals = { 1: '🥇', 2: '🥈', 3: '🥉' };
+  for (const item of latestLeaderboard) {
+    const row = document.createElement('div');
+    const isMe = myNorm && String(item.name || '').trim().toLowerCase() === myNorm;
+    const rankClass = item.rank <= 3 ? ` lb-rank-${item.rank}` : '';
+    row.className = `lb-row${rankClass}${isMe ? ' is-me' : ''}`;
+
+    const rankSpan = document.createElement('span');
+    rankSpan.className = 'lb-rank';
+    rankSpan.textContent = medals[item.rank] || `#${item.rank}`;
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'lb-name';
+    nameSpan.textContent = item.name;
+
+    const goalsSpan = document.createElement('span');
+    goalsSpan.className = 'lb-goals';
+    goalsSpan.textContent = `⚽ ${item.goals}`;
+
+    row.appendChild(rankSpan);
+    row.appendChild(nameSpan);
+    row.appendChild(goalsSpan);
+    leaderboardListEl.appendChild(row);
+  }
+}
 
 // ---- Public Lobbies List ----
 function renderPublicLobbies(lobbies) {
@@ -636,10 +682,19 @@ function connectWS() {
           renderGoalAnthemPicker();
         }
         renderPublicLobbies(msg.lobbies);
+        if (Array.isArray(msg.leaderboard)) renderLeaderboard(msg.leaderboard);
+        if (serverStatusPill) {
+          serverStatusPill.textContent =
+            msg.leaderboardStorage === 'supabase' ? '🟢 Online · 🗄️ Supabase' : '🟢 Online';
+        }
         break;
 
       case 'lobbies_list':
         renderPublicLobbies(msg.lobbies);
+        break;
+
+      case 'leaderboard_update':
+        renderLeaderboard(msg.leaderboard);
         break;
 
       case 'error':
@@ -659,6 +714,7 @@ function connectWS() {
         latestLiveStats = [];
         latestGameState = null;
         renderPublicLobbies(msg.lobbies);
+        if (Array.isArray(msg.leaderboard)) renderLeaderboard(msg.leaderboard);
         setScreen('home');
         break;
 
@@ -883,6 +939,24 @@ function handleStateEvents(events) {
       } else {
         pushQuickChat('🤏 Lanet', `${ev.byName} → ${ev.name} kırıntı laneti attı!`, 'gold', 3500);
       }
+    } else if (ev.type === 'ball_shockwave') {
+      sound.playPostClang();
+      renderer.spawnBallShockwave(ev.x, ev.y, ev.z, ev.radius || 18);
+      pushQuickChat('⚡ Şok Dalgası', `${ev.name} topun etrafına elektrik saldı!`, ev.team, 3500);
+    } else if (ev.type === 'ball_frozen') {
+      sound.playBoostPickup();
+      renderer.spawnParticles(ev.x, ev.y, ev.z, 0x38bdf8, 28, 12, 0.3);
+      pushQuickChat('❄️ Donmuş Kaşar', `${ev.name} topu dondurdu!`, ev.team, 3500);
+    } else if (ev.type === 'ball_unfreeze') {
+      sound.playKick(0.85, true);
+      renderer.spawnParticles(ev.x, ev.y, ev.z, 0x7dd3fc, 22, 14, 0.28);
+    } else if (ev.type === 'goal_wall_up') {
+      sound.playBoostPickup();
+      pushQuickChat('🧱 Kaşar Duvarı', `${ev.name} kalesine kaşar kalkanı ördü!`, ev.team, 3500);
+    } else if (ev.type === 'goal_wall_block') {
+      sound.playPostClang();
+      renderer.spawnParticles(ev.x, ev.y, ev.z, 0xffd02b, 26, 14, 0.32);
+      pushQuickChat('🧱 Kalkan', 'Kaşar duvarı golü engelledi!', 'gold', 3000);
     } else if (ev.type === 'goal') {
       if (ev.goalAnthem && ev.goalAnthem.url) {
         sound.playGoalAnthem(ev.goalAnthem.url);
@@ -1002,6 +1076,7 @@ function updateHud(state) {
     const stam = Math.round(me.stamina);
     hudStaminaNum.textContent = String(stam);
     hudStaminaFill.style.width = `${stam}%`;
+    hudStaminaFill.classList.toggle('low', stam < 25);
 
     const ready = !me.grounded && me.canAirDash;
     hudAirDashBadge.classList.toggle('ready', ready);
@@ -1185,6 +1260,9 @@ document.getElementById('btn-join-code').onclick = () => {
 };
 
 document.getElementById('btn-refresh-lobbies').onclick = () => send({ type: 'list_lobbies' });
+if (btnRefreshLeaderboard) {
+  btnRefreshLeaderboard.onclick = () => send({ type: 'get_leaderboard' });
+}
 
 document.getElementById('btn-copy-invite').onclick = async () => {
   if (!currentLobby) return;

@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TOST GOAL! — Kaşar Topuyla 3D Tost Futbolu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Outfit:wght@700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -48,14 +51,14 @@
         <div class="vol-label-row">
           <span>🖥️ Grafik Kalitesi</span>
         </div>
-        <select id="sel-gfx-quality" class="select-input" style="width:100%;padding:6px 8px;font-size:12px;">
+        <select id="sel-gfx-quality" class="select-input popover-select">
           <option value="low">Düşük (Max FPS)</option>
           <option value="medium">Orta (Dengeli)</option>
           <option value="high" selected>Yüksek (Tam Grafik)</option>
         </select>
       </div>
-      <button id="btn-mute-popover" class="btn btn-secondary btn-sm" style="width:100%;">🔊 Sesi Kapat (M)</button>
-      <button id="btn-toggle-controls" class="btn btn-secondary btn-sm" style="width:100%;margin-top:4px;">⌨️ Tuş Rehberi: Açık (H)</button>
+      <button id="btn-mute-popover" class="btn btn-secondary btn-sm popover-btn">🔊 Sesi Kapat (M)</button>
+      <button id="btn-toggle-controls" class="btn btn-secondary btn-sm popover-btn popover-btn-gap">⌨️ Tuş Rehberi: Açık (H)</button>
     </div>
   </div>
 
@@ -63,15 +66,18 @@
   <div id="screen-home" class="overlay-screen">
     <div class="panel home-panel">
       <div class="brand-header">
-        <div class="brand-badge">🍞 + 🧀 = ⚽</div>
-        <h1>TOST <span>GOAL!</span></h1>
-        <p class="subtitle">Tost makinesinin içinde, tereyağlı sahada kaşar topuyla 3D tost futbolu — kay, zıpla, havada yönlü atıl!</p>
+        <div class="brand-left">
+          <h1>TOST <span>GOAL!</span></h1>
+          <div class="brand-badge">🍞 + 🧀 = ⚽</div>
+          <span id="server-status-pill" class="server-status-pill">🟢 Online</span>
+        </div>
+        <p class="subtitle">Tereyağlı tost makinesi arenasında kaşar topuyla 3D multiplayer futbol!</p>
       </div>
 
       <div class="home-grid">
-        <!-- Left column: Profile & Cosmetics -->
-        <div class="subcard">
-          <h3>Tostunu Hazırla</h3>
+        <!-- Left Column: Profile & Cosmetics -->
+        <div class="subcard profile-card">
+          <h3>🍞 Tostunu Hazırla</h3>
           <label class="field-label" for="input-name">Oyuncu Adı</label>
           <input id="input-name" class="text-input" type="text" maxlength="18" placeholder="KaşarlıTost" />
 
@@ -82,46 +88,65 @@
           <div id="topping-picker" class="chip-group"></div>
 
           <div class="anthem-label-row">
-            <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Gol atınca herkes duyar!)</span></label>
+            <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Herkes duyar!)</span></label>
             <button id="btn-preview-anthem" class="btn-link" type="button">▶ Dinle</button>
           </div>
           <div id="goal-anthem-picker" class="chip-group"></div>
 
           <label class="field-label">🎉 Gol Sevinci</label>
           <div id="goal-celebration-picker" class="chip-group"></div>
-
-          <div class="mini-controls-box">
-            <strong>Kontroller:</strong>
-            <span><kbd>WASD</kbd> Hareket</span>
-            <span><kbd>SHIFT</kbd> Sprint</span>
-            <span><kbd>SPACE</kbd> Zıpla</span>
-            <span><kbd>Havada SPACE + YÖN</kbd> Yönlü Atılma!</span>
-          </div>
         </div>
 
-        <!-- Right column: Play & Lobbies -->
-        <div class="subcard">
-          <h3>Oyna</h3>
-          <div class="action-stack">
-            <button id="btn-quick-solo" class="btn btn-primary btn-lg">⚡ Hızlı Oyna (Botlarla 2v2)</button>
-            <button id="btn-create-lobby" class="btn btn-gold btn-lg">🏟️ Arkadaşlarla Lobi Kur</button>
+        <!-- Right Column: Top (Play) + Bottom-Right (Top 10 Goal Leaderboard) -->
+        <div class="home-right-col">
+          <!-- Top-Right: Play & Lobbies -->
+          <div class="subcard play-card">
+            <h3>⚽ Oyna</h3>
+            <div class="play-cta-row">
+              <button id="btn-quick-solo" class="btn btn-primary btn-lg">⚡ Hızlı Oyna (2v2)</button>
+              <button id="btn-create-lobby" class="btn btn-gold btn-lg">🏟️ Lobi Kur</button>
+            </div>
+
+            <div class="join-row join-row-spaced">
+              <input id="input-room-code" class="text-input code-input" type="text" maxlength="6" placeholder="ODA KODU" />
+              <button id="btn-join-code" class="btn btn-secondary">Katıl</button>
+            </div>
+
+            <div class="lobbies-header">
+              <h4>Açık Lobiler</h4>
+              <button id="btn-refresh-lobbies" class="btn-link">Yenile ↻</button>
+            </div>
+            <div id="public-lobbies-list" class="lobbies-list">
+              <div class="empty-note">Henüz açık lobi yok. İlk lobiyi sen kur!</div>
+            </div>
           </div>
 
-          <div class="divider"><span>veya oda koduyla katıl</span></div>
-
-          <div class="join-row">
-            <input id="input-room-code" class="text-input code-input" type="text" maxlength="6" placeholder="ODA KODU" />
-            <button id="btn-join-code" class="btn btn-secondary">Katıl</button>
-          </div>
-
-          <div class="lobbies-header">
-            <h4>Açık Lobiler</h4>
-            <button id="btn-refresh-lobbies" class="btn-link">Yenile ↻</button>
-          </div>
-          <div id="public-lobbies-list" class="lobbies-list">
-            <div class="empty-note">Henüz açık lobi yok. İlk lobiyi sen kur!</div>
+          <!-- Bottom-Right: Top 10 Goal Leaderboard -->
+          <div class="subcard leaderboard-card">
+            <div class="lb-header-rich">
+              <div class="lb-title-wrap">
+                <h3>🏆 En Çok Gol Atan Nickler <span class="pill-small">Top 10</span></h3>
+                <button id="btn-refresh-leaderboard" class="btn-link lb-refresh-btn" type="button" title="Sıralamayı yenile">↻ Yenile</button>
+              </div>
+              <div class="lb-notice-box">
+                ℹ️ Şu an hesap açma olmadığı için koyduğunuz özel nickle başka hesap gibi sayılıyor, o yüzden kendi nickinizi kullanarak attığınızda sayılar artacaktır.
+              </div>
+            </div>
+            <div id="leaderboard-list" class="lb-list">
+              <div class="empty-note">Henüz gol atan yok — ilk gol kralı sen ol! ⚽</div>
+            </div>
           </div>
         </div>
+      </div>
+
+      <div class="home-controls-bar">
+        <strong>Kontroller:</strong>
+        <span><kbd>WASD</kbd> Hareket</span>
+        <span><kbd>SHIFT</kbd> Sprint</span>
+        <span><kbd>SPACE ×2 + YÖN</kbd> Havada Atıl</span>
+        <span><kbd>E</kbd> Özel Güç</span>
+        <span><kbd>Q</kbd> 👊 Yumruk</span>
+        <span><kbd>TAB</kbd> Skor</span>
       </div>
     </div>
   </div>
@@ -326,9 +351,8 @@
 
     <!-- Bottom Left Controls Guide -->
     <div id="hud-controls" class="hud-controls">
-      <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint &nbsp;|&nbsp; <kbd>E</kbd> Özel Güç &nbsp;|&nbsp; <kbd>Q</kbd> 👊 Yumruk</div>
-      <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma &nbsp;|&nbsp; <kbd>TAB</kbd> Skor Tablosu</div>
-      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare &nbsp;|&nbsp; <kbd>ENTER</kbd> Chat &nbsp;|&nbsp; <kbd>ESC</kbd> Lobi &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
+      <div><kbd>WASD</kbd> Hareket &nbsp;·&nbsp; <kbd>SHIFT</kbd> Sprint &nbsp;·&nbsp; <kbd>SPACE ×2</kbd> Havada Atıl &nbsp;·&nbsp; <kbd>E</kbd> Özel Güç &nbsp;·&nbsp; <kbd>Q</kbd> 👊 Yumruk</div>
+      <div><kbd>TAB</kbd> Skor &nbsp;·&nbsp; <kbd>C</kbd>/<kbd>V</kbd>/<kbd>F</kbd> Kamera &nbsp;·&nbsp; <kbd>ENTER</kbd> Chat &nbsp;·&nbsp; <kbd>ESC</kbd> Lobi &nbsp;·&nbsp; <kbd>H</kbd> Gizle</div>
     </div>
 
     <!-- Bottom Right Sprint Stamina, Power-Up & Air Dash Status -->

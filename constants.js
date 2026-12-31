@@ -207,9 +207,10 @@ export const POWERUPS = {
   stun_dash: {
     id: 'stun_dash',
     name: '⚡ Şok Dashi',
-    short: 'ŞOK DASHİ',
-    desc: 'Rakibe dash atınca 3.5 sn sersemlet!',
-    duration: 9.0,
+    short: 'ŞOK VURUŞU',
+    desc: 'Topa vurduğunda topun etrafındaki rakipler 3.5 sn şok yer!',
+    duration: 10.0,
+    shockRadius: 18.0,
     stunDuration: 3.5,
     color: '#ffe600',
     colorHex: 0xffe600
@@ -222,6 +223,7 @@ export const POWERUPS = {
     duration: 10.0,
     kickMult: 1.95,
     maxBallSpeed: 88,
+    fireDuration: 2.4,
     color: '#ff3d00',
     colorHex: 0xff3d00
   },
@@ -235,10 +237,47 @@ export const POWERUPS = {
     kickMult: 0.68,
     color: '#c026d3',
     colorHex: 0xc026d3
+  },
+  butter_turbo: {
+    id: 'butter_turbo',
+    name: '🧈 Tereyağı Turbo',
+    short: 'TURBO',
+    desc: '7 sn boyunca +%38 hız ve sınırsız sprint!',
+    duration: 7.0,
+    speedMult: 1.38,
+    color: '#ffdf3b',
+    colorHex: 0xffdf3b
+  },
+  cheese_freeze: {
+    id: 'cheese_freeze',
+    name: '❄️ Donmuş Kaşar',
+    short: 'BUZ KAŞAR',
+    desc: 'Topu 2.8 sn havada/yerde dondurur, takımın kırıp şut çeker!',
+    duration: 2.8,
+    color: '#38bdf8',
+    colorHex: 0x38bdf8
+  },
+  cheese_wall: {
+    id: 'cheese_wall',
+    name: '🧱 Kaşar Duvarı',
+    short: 'KALE KALKANI',
+    desc: '6.5 sn boyunca kendi kalene kaşar kalkanı örer!',
+    duration: 6.5,
+    color: '#f59e0b',
+    colorHex: 0xf59e0b
   }
 };
 
-export const POWERUP_IDS = ['magnet', 'giant', 'stun_dash', 'flame_shot', 'shrink_curse'];
+export const POWERUP_IDS = [
+  'magnet',
+  'giant',
+  'stun_dash',
+  'flame_shot',
+  'shrink_curse',
+  'butter_turbo',
+  'cheese_freeze',
+  'cheese_wall'
+];
 export const POWERUP_BOX = { radius: 2.15, x: 0, z: 0 };
 export const EMOTE_SLOTS = { 1: '👊', 2: '🔥', 3: '😂', 4: '👏', fist: '👊' };
 

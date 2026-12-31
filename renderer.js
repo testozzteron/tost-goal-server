@@ -3,99 +3,157 @@ import { BALL, COSMETICS, PLAYER, POWERUPS, computeArenaConfig } from './constan
 
 function createMysteryBoxTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
-  const bg = ctx.createLinearGradient(0, 0, 256, 256);
-  bg.addColorStop(0, '#ffe14d');
-  bg.addColorStop(0.5, '#ff9d00');
-  bg.addColorStop(1, '#ff5e00');
+  // Vibrant radial gold-orange sunburst base
+  const bg = ctx.createRadialGradient(256, 256, 30, 256, 256, 350);
+  bg.addColorStop(0, '#fff380');
+  bg.addColorStop(0.55, '#ffaa00');
+  bg.addColorStop(1, '#e64900');
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Glossy metallic frame & corner rivets
+  // Subtle sunburst rays
+  ctx.save();
+  ctx.translate(256, 256);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  for (let i = 0; i < 12; i++) {
+    ctx.rotate((Math.PI * 2) / 12);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-26, -340);
+    ctx.lineTo(26, -340);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Embossed metallic gold frame & corner rivets
   ctx.strokeStyle = '#fff5b8';
-  ctx.lineWidth = 16;
-  ctx.strokeRect(12, 12, 232, 232);
+  ctx.lineWidth = 28;
+  ctx.strokeRect(22, 22, 468, 468);
   ctx.strokeStyle = '#7c2d12';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(24, 24, 208, 208);
+  ctx.lineWidth = 8;
+  ctx.strokeRect(42, 42, 428, 428);
 
-  ctx.fillStyle = '#fff7d6';
-  for (const cx of [38, 218]) {
-    for (const cy of [38, 218]) {
+  for (const cx of [74, 438]) {
+    for (const cy of [74, 438]) {
+      ctx.fillStyle = '#7c2d12';
       ctx.beginPath();
-      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.arc(cx + 3, cy + 4, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff9d6';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // Big bold Question Mark (?)
-  ctx.font = '900 165px "Segoe UI", system-ui, sans-serif';
+  // Big bold 3D-extruded Question Mark (?)
+  ctx.font = '900 320px "Outfit", "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineWidth = 14;
+  ctx.fillStyle = 'rgba(67, 20, 7, 0.55)';
+  ctx.fillText('?', 268, 286);
+  ctx.lineWidth = 24;
   ctx.strokeStyle = '#431407';
-  ctx.strokeText('?', 128, 138);
+  ctx.strokeText('?', 256, 272);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('?', 128, 134);
+  ctx.fillText('?', 256, 266);
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function createPitchTexture() {
+function createPitchTextures() {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 1536;
   const ctx = canvas.getContext('2d');
 
-  // Vibrant striped football grass
+  // Matching roughness map: matte grass (#b8b8b8), super glossy melted butter (#1c1c1c)!
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = 512;
+  roughCanvas.height = 768;
+  const rctx = roughCanvas.getContext('2d');
+  rctx.fillStyle = '#a8a8a8';
+  rctx.fillRect(0, 0, 512, 768);
+
+  // Vibrant mowed stadium football grass stripes
   const stripeCount = 14;
   const stripeH = canvas.height / stripeCount;
   for (let i = 0; i < stripeCount; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#31ad4f' : '#289843';
+    ctx.fillStyle = i % 2 === 0 ? '#2fa84d' : '#269140';
     ctx.fillRect(0, i * stripeH, canvas.width, stripeH + 1);
   }
 
-  // Melted golden butter glaze & shimmering butter pools across the pitch!
-  const butterWash = ctx.createRadialGradient(512, 768, 80, 512, 768, 740);
-  butterWash.addColorStop(0, 'rgba(255, 224, 92, 0.24)');
-  butterWash.addColorStop(0.65, 'rgba(255, 210, 66, 0.16)');
-  butterWash.addColorStop(1, 'rgba(255, 196, 36, 0.30)');
+  // Fine organic grass-blade micro-grain
+  for (let i = 0; i < 4200; i++) {
+    const gx = Math.random() * canvas.width;
+    const gy = Math.random() * canvas.height;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.055)' : 'rgba(8, 45, 18, 0.08)';
+    ctx.fillRect(gx, gy, 2 + Math.random() * 2, 5 + Math.random() * 6);
+  }
+
+  // Melted golden butter glaze across the pitch
+  const butterWash = ctx.createRadialGradient(512, 768, 80, 512, 768, 760);
+  butterWash.addColorStop(0, 'rgba(255, 226, 98, 0.25)');
+  butterWash.addColorStop(0.62, 'rgba(255, 210, 66, 0.16)');
+  butterWash.addColorStop(1, 'rgba(255, 194, 30, 0.32)');
   ctx.fillStyle = butterWash;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Glossy melted butter puddles & sheen streaks
-  for (let i = 0; i < 42; i++) {
-    const bx = 90 + Math.random() * (canvas.width - 180);
-    const by = 110 + Math.random() * (canvas.height - 220);
-    const rx = 28 + Math.random() * 78;
-    const ry = 18 + Math.random() * 52;
+  // Glossy melted butter puddles (drawn onto BOTH albedo + glossy roughnessMap!)
+  for (let i = 0; i < 48; i++) {
+    const bx = 85 + Math.random() * (canvas.width - 170);
+    const by = 105 + Math.random() * (canvas.height - 210);
+    const rx = 26 + Math.random() * 82;
+    const ry = 16 + Math.random() * 54;
     const rot = Math.random() * Math.PI;
 
     ctx.save();
     ctx.translate(bx, by);
     ctx.rotate(rot);
     const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, rx);
-    grad.addColorStop(0, 'rgba(255, 242, 148, 0.42)');
-    grad.addColorStop(0.65, 'rgba(255, 215, 74, 0.22)');
+    grad.addColorStop(0, 'rgba(255, 246, 168, 0.46)');
+    grad.addColorStop(0.6, 'rgba(255, 218, 78, 0.24)');
     grad.addColorStop(1, 'rgba(255, 215, 74, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+
+    rctx.save();
+    rctx.translate(bx * 0.5, by * 0.5);
+    rctx.rotate(rot);
+    const rgrad = rctx.createRadialGradient(0, 0, 2, 0, 0, rx * 0.5);
+    rgrad.addColorStop(0, 'rgba(22, 22, 22, 0.92)');
+    rgrad.addColorStop(1, 'rgba(168, 168, 168, 0)');
+    rctx.fillStyle = rgrad;
+    rctx.beginPath();
+    rctx.ellipse(0, 0, rx * 0.5, ry * 0.5, 0, 0, Math.PI * 2);
+    rctx.fill();
+    rctx.restore();
   }
 
-  // Crisp white football pitch lines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  // Crisp white stadium pitch lines
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.lineWidth = 10;
   const padX = 56;
   const padY = 54;
   ctx.strokeRect(padX, padY, canvas.width - padX * 2, canvas.height - padY * 2);
+
+  // Corner quarter-arcs
+  const cornerR = 46;
+  ctx.beginPath(); ctx.arc(padX, padY, cornerR, 0, Math.PI / 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(canvas.width - padX, padY, cornerR, Math.PI / 2, Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(canvas.width - padX, canvas.height - padY, cornerR, Math.PI, Math.PI * 1.5); ctx.stroke();
+  ctx.beginPath(); ctx.arc(padX, canvas.height - padY, cornerR, Math.PI * 1.5, Math.PI * 2); ctx.stroke();
 
   // Midfield line
   ctx.beginPath();
@@ -103,10 +161,17 @@ function createPitchTexture() {
   ctx.lineTo(canvas.width - padX, canvas.height / 2);
   ctx.stroke();
 
-  // Center circle
+  // Center circle + golden inner accent ring
   ctx.beginPath();
   ctx.arc(canvas.width / 2, canvas.height / 2, 136, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 214, 72, 0.55)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height / 2, 118, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 10;
 
   // Center spot (golden butter pat!)
   ctx.fillStyle = '#fff08a';
@@ -114,11 +179,17 @@ function createPitchTexture() {
   ctx.arc(canvas.width / 2, canvas.height / 2, 18, 0, Math.PI * 2);
   ctx.fill();
 
-  // Penalty boxes (scaled for bigger goals)
+  // Penalty boxes & penalty arcs (ceza yayı)
   const boxW = 500;
   const boxH = 235;
   ctx.strokeRect((canvas.width - boxW) / 2, padY, boxW, boxH);
   ctx.strokeRect((canvas.width - boxW) / 2, canvas.height - padY - boxH, boxW, boxH);
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, padY + boxH - 42, 92, 0.22 * Math.PI, 0.78 * Math.PI);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(canvas.width / 2, canvas.height - padY - boxH + 42, 92, 1.22 * Math.PI, 1.78 * Math.PI);
+  ctx.stroke();
 
   // Goal areas
   const gW = 310;
@@ -128,48 +199,131 @@ function createPitchTexture() {
 
   // Subtle team tint near goal mouths
   const blueGrad = ctx.createLinearGradient(0, padY, 0, padY + 230);
-  blueGrad.addColorStop(0, 'rgba(56, 152, 255, 0.24)');
+  blueGrad.addColorStop(0, 'rgba(56, 152, 255, 0.26)');
   blueGrad.addColorStop(1, 'rgba(56, 152, 255, 0)');
   ctx.fillStyle = blueGrad;
   ctx.fillRect(padX, padY, canvas.width - padX * 2, 230);
 
   const redGrad = ctx.createLinearGradient(0, canvas.height - padY, 0, canvas.height - padY - 230);
-  redGrad.addColorStop(0, 'rgba(255, 76, 76, 0.24)');
+  redGrad.addColorStop(0, 'rgba(255, 76, 76, 0.26)');
   redGrad.addColorStop(1, 'rgba(255, 76, 76, 0)');
   ctx.fillStyle = redGrad;
   ctx.fillRect(padX, canvas.height - padY - 230, canvas.width - padX * 2, 230);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 8;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const map = new THREE.CanvasTexture(canvas);
+  map.anisotropy = 8;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.anisotropy = 4;
+  return { map, roughnessMap };
 }
 
-function createGrillPlateTexture() {
+function createGrillPlateTextures() {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
-  // Dark cast-iron grill plate
-  ctx.fillStyle = '#1b1d22';
-  ctx.fillRect(0, 0, 512, 512);
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 512;
+  bumpCanvas.height = 512;
+  const bctx = bumpCanvas.getContext('2d');
 
-  // Classic Turkish tost makinesi parallel cast-iron grill ribs
+  ctx.fillStyle = '#181a20';
+  ctx.fillRect(0, 0, 512, 512);
+  bctx.fillStyle = '#202020';
+  bctx.fillRect(0, 0, 512, 512);
+
+  // Classic Turkish tost makinesi parallel cast-iron grill ribs + matching bump height
   for (let y = 0; y < 512; y += 28) {
     const grad = ctx.createLinearGradient(0, y, 0, y + 28);
-    grad.addColorStop(0, '#0f1115');
-    grad.addColorStop(0.35, '#3b404b');
-    grad.addColorStop(0.55, '#4b5260');
-    grad.addColorStop(1, '#12141a');
+    grad.addColorStop(0, '#0d0f14');
+    grad.addColorStop(0.32, '#3d4350');
+    grad.addColorStop(0.52, '#555d6e');
+    grad.addColorStop(0.75, '#2b303a');
+    grad.addColorStop(1, '#0f1116');
     ctx.fillStyle = grad;
     ctx.fillRect(0, y, 512, 28);
+
+    const bgrad = bctx.createLinearGradient(0, y, 0, y + 28);
+    bgrad.addColorStop(0, '#101010');
+    bgrad.addColorStop(0.45, '#f0f0f0');
+    bgrad.addColorStop(0.55, '#ffffff');
+    bgrad.addColorStop(1, '#101010');
+    bctx.fillStyle = bgrad;
+    bctx.fillRect(0, y, 512, 28);
+  }
+
+  // Cast-iron micro-speckle texture
+  for (let i = 0; i < 1600; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.08)';
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 5);
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3, 5);
+  return { map, bumpMap };
+}
+
+function createBrushedInoxTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 512, 512);
+  grad.addColorStop(0, '#cfd6df');
+  grad.addColorStop(0.5, '#eef2f7');
+  grad.addColorStop(1, '#bcc5d1');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let y = 0; y < 512; y += 2) {
+    const alpha = 0.03 + Math.random() * 0.06;
+    ctx.fillStyle = Math.random() < 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(20,30,45,${alpha})`;
+    ctx.fillRect(0, y, 512, 1);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 5);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createKitchenCounterTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#252d3d';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle dark granite/marble speckles & veins
+  const tones = ['rgba(255,255,255,0.06)', 'rgba(148,163,184,0.08)', 'rgba(15,23,42,0.18)', 'rgba(255,214,130,0.05)'];
+  for (let i = 0; i < 3200; i++) {
+    ctx.fillStyle = tones[i % tones.length];
+    const sz = 1 + Math.random() * 3.2;
+    ctx.fillRect(Math.random() * 512, Math.random() * 512, sz, sz);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, Math.random() * 512);
+    ctx.bezierCurveTo(170, Math.random() * 512, 340, Math.random() * 512, 512, Math.random() * 512);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 6);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -237,27 +391,35 @@ function createThermostatDialTexture() {
   return tex;
 }
 
-function createKasarBallTexture() {
+function createKasarBallTextures() {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
 
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 512;
+  bumpCanvas.height = 256;
+  const bctx = bumpCanvas.getContext('2d');
+  bctx.fillStyle = '#dcdcdc';
+  bctx.fillRect(0, 0, 512, 256);
+
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#ffe45e');
-  grad.addColorStop(0.5, '#ffca2c');
-  grad.addColorStop(1, '#f0a500');
+  grad.addColorStop(0, '#ffec7a');
+  grad.addColorStop(0.45, '#ffcb2e');
+  grad.addColorStop(1, '#eb9800');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 256);
 
-  ctx.fillStyle = 'rgba(255, 248, 200, 0.22)';
-  for (let i = 0; i < 24; i++) {
+  // Creamy melted kaşar swirls & cheese-pull streaks
+  ctx.fillStyle = 'rgba(255, 252, 215, 0.28)';
+  for (let i = 0; i < 32; i++) {
     ctx.beginPath();
     ctx.ellipse(
       Math.random() * 512,
       Math.random() * 256,
-      20 + Math.random() * 35,
-      8 + Math.random() * 14,
+      18 + Math.random() * 40,
+      6 + Math.random() * 14,
       Math.random() * Math.PI,
       0,
       Math.PI * 2
@@ -265,67 +427,132 @@ function createKasarBallTexture() {
     ctx.fill();
   }
 
-  for (let i = 0; i < 55; i++) {
+  // 3D-shaded kaşar air pockets (dark inner rim + bright highlight + bump pit)
+  for (let i = 0; i < 58; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 256;
-    const r = 4 + Math.random() * 13;
-    ctx.fillStyle = 'rgba(196, 118, 0, 0.42)';
+    const r = 4.5 + Math.random() * 13;
+
+    const pit = ctx.createRadialGradient(x + r * 0.2, y + r * 0.2, r * 0.1, x, y, r);
+    pit.addColorStop(0, 'rgba(175, 96, 0, 0.62)');
+    pit.addColorStop(0.7, 'rgba(218, 136, 0, 0.45)');
+    pit.addColorStop(1, 'rgba(255, 232, 120, 0)');
+    ctx.fillStyle = pit;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255, 232, 120, 0.5)';
+    ctx.strokeStyle = 'rgba(255, 248, 196, 0.55)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(x - r * 0.25, y - r * 0.25, r * 0.55, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.arc(x, y, r * 0.88, Math.PI * 0.9, Math.PI * 1.8);
+    ctx.stroke();
+
+    const bpit = bctx.createRadialGradient(x, y, 1, x, y, r);
+    bpit.addColorStop(0, '#222222');
+    bpit.addColorStop(1, '#dcdcdc');
+    bctx.fillStyle = bpit;
+    bctx.beginPath();
+    bctx.arc(x, y, r, 0, Math.PI * 2);
+    bctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const map = new THREE.CanvasTexture(canvas);
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  return { map, bumpMap };
 }
 
 const breadTextureCache = new Map();
-function getBreadTexture(styleId) {
+function getBreadTextures(styleId) {
   if (breadTextureCache.has(styleId)) return breadTextureCache.get(styleId);
   const style = COSMETICS.breadStyles.find((b) => b.id === styleId) || COSMETICS.breadStyles[1];
 
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = style.crust;
-  ctx.fillRect(0, 0, 256, 256);
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 512;
+  bumpCanvas.height = 512;
+  const bctx = bumpCanvas.getContext('2d');
+  bctx.fillStyle = '#c8c8c8';
+  bctx.fillRect(0, 0, 512, 512);
 
+  // Caramelized outer crust
+  ctx.fillStyle = style.crust;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Warm toasted bread crumb with soft inner vignette
   ctx.fillStyle = style.crumb;
   ctx.beginPath();
-  ctx.roundRect(20, 20, 216, 216, 28);
+  ctx.roundRect(36, 36, 440, 440, 52);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(120, 65, 10, 0.14)';
-  for (let i = 0; i < 140; i++) {
+  const vig = ctx.createRadialGradient(256, 256, 90, 256, 256, 265);
+  vig.addColorStop(0, 'rgba(255, 244, 200, 0.16)');
+  vig.addColorStop(1, 'rgba(92, 42, 6, 0.28)');
+  ctx.fillStyle = vig;
+  ctx.beginPath();
+  ctx.roundRect(36, 36, 440, 440, 52);
+  ctx.fill();
+
+  // Layered porous bread crumb grain
+  for (let i = 0; i < 420; i++) {
+    const px = 52 + Math.random() * 408;
+    const py = 52 + Math.random() * 408;
+    const pr = 1.6 + Math.random() * 5.2;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 246, 210, 0.16)' : 'rgba(110, 55, 8, 0.16)';
     ctx.beginPath();
-    ctx.arc(28 + Math.random() * 200, 28 + Math.random() * 200, 1.5 + Math.random() * 3, 0, Math.PI * 2);
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
     ctx.fill();
+
+    bctx.fillStyle = i % 3 === 0 ? '#e0e0e0' : '#787878';
+    bctx.beginPath();
+    bctx.arc(px, py, pr, 0, Math.PI * 2);
+    bctx.fill();
   }
 
-  ctx.strokeStyle = style.grill;
-  ctx.lineWidth = 14;
+  // Sizzling diagonal Turkish tost makinesi pressed grill char stripes + bump grooves
   ctx.lineCap = 'round';
-  ctx.globalAlpha = 0.65;
-  for (let offset = -120; offset <= 160; offset += 56) {
+  bctx.lineCap = 'round';
+  for (let offset = -240; offset <= 320; offset += 110) {
+    // Soft toasted amber halo
+    ctx.strokeStyle = 'rgba(145, 70, 10, 0.35)';
+    ctx.lineWidth = 42;
     ctx.beginPath();
-    ctx.moveTo(24, 128 + offset);
-    ctx.lineTo(232, 48 + offset);
+    ctx.moveTo(48, 256 + offset);
+    ctx.lineTo(464, 96 + offset);
     ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  breadTextureCache.set(styleId, tex);
-  return tex;
+    // Dark pressed grill char core
+    ctx.strokeStyle = style.grill;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    ctx.moveTo(48, 256 + offset);
+    ctx.lineTo(464, 96 + offset);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Pressed groove on bump map
+    bctx.strokeStyle = '#303030';
+    bctx.lineWidth = 28;
+    bctx.beginPath();
+    bctx.moveTo(48, 256 + offset);
+    bctx.lineTo(464, 96 + offset);
+    bctx.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.anisotropy = 4;
+  map.colorSpace = THREE.SRGBColorSpace;
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  const pair = { map, bumpMap };
+  breadTextureCache.set(styleId, pair);
+  return pair;
 }
 
 const emoteTextureCache = new Map();
@@ -410,11 +637,13 @@ function createToastMesh(playerData) {
   const styleId = playerData.cosmetic?.bread || 'altin';
   const toppingId = playerData.cosmetic?.topping || 'kasar';
   const breadStyle = COSMETICS.breadStyles.find((b) => b.id === styleId) || COSMETICS.breadStyles[1];
-  const breadTex = getBreadTexture(styleId);
+  const breadTex = getBreadTextures(styleId);
 
   const breadFaceMat = new THREE.MeshStandardMaterial({
-    map: breadTex,
-    roughness: 0.72,
+    map: breadTex.map,
+    bumpMap: breadTex.bumpMap,
+    bumpScale: 0.08,
+    roughness: 0.68,
     metalness: 0.05
   });
   const crustMat = new THREE.MeshStandardMaterial({
@@ -884,6 +1113,8 @@ export class GameRenderer {
         for (const m of list) {
           mats.add(m);
           if (m.map) texs.add(m.map);
+          if (m.bumpMap) texs.add(m.bumpMap);
+          if (m.roughnessMap) texs.add(m.roughnessMap);
         }
       }
     });
@@ -897,6 +1128,7 @@ export class GameRenderer {
     this.padMeshes = [];
     this.spectators = [];
     this.goalBackdrops = {};
+    this.goalWallMeshes = {};
 
     this.buildCurrentArena();
   }
@@ -964,10 +1196,12 @@ export class GameRenderer {
     }
     pitchGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 
+    const pitchTex = createPitchTextures();
     const pitchMat = new THREE.MeshStandardMaterial({
-      map: createPitchTexture(),
-      roughness: 0.18, // Glossy melted butter sheen!
-      metalness: 0.15
+      map: pitchTex.map,
+      roughnessMap: pitchTex.roughnessMap,
+      roughness: 0.88, // Roughness map makes butter pools super glossy (~0.08) and grass matte!
+      metalness: 0.14
     });
     const pitchMesh = new THREE.Mesh(pitchGeo, pitchMat);
     pitchMesh.rotation.x = -Math.PI / 2;
@@ -1128,6 +1362,7 @@ export class GameRenderer {
 
     // 3. Enlarged Goals (Blue at -Z, Red at +Z)
     this.goalBackdrops = {};
+    this.goalWallMeshes = {};
     this.buildGoal('blue', -1, 0x2589ff, gw, gh, gd, hl);
     this.buildGoal('red', 1, 0xff3b3b, gw, gh, gd, hl);
   }
@@ -1138,9 +1373,10 @@ export class GameRenderer {
     const target = this.arenaGroup;
 
     const inoxMat = new THREE.MeshStandardMaterial({
-      color: 0xd8dee6,
-      roughness: 0.28,
-      metalness: 0.78
+      map: createBrushedInoxTexture(),
+      color: 0xe6ecf4,
+      roughness: 0.26,
+      metalness: 0.82
     });
     const crimsonMat = new THREE.MeshStandardMaterial({
       color: 0xc81d25, // Iconic Turkish crimson-red Korkmaz/Arzum tost makinesi casing!
@@ -1161,7 +1397,11 @@ export class GameRenderer {
     // Kitchen counter / tabletop far below the giant toast machine
     const counter = new THREE.Mesh(
       new THREE.PlaneGeometry(420, 420),
-      new THREE.MeshStandardMaterial({ color: 0x2b3445, roughness: 0.85 })
+      new THREE.MeshStandardMaterial({
+        map: createKitchenCounterTexture(),
+        roughness: 0.62,
+        metalness: 0.12
+      })
     );
     counter.rotation.x = -Math.PI / 2;
     counter.position.y = -11.5;
@@ -1286,12 +1526,15 @@ export class GameRenderer {
     lidPivot.add(topLogo);
 
     // Iconic Dark Cast-Iron Ribbed Grill Plate on the underside facing the pitch!
+    const grillTex = createGrillPlateTextures();
     const grillPlate = new THREE.Mesh(
       new THREE.BoxGeometry(lidW - 5, 1.4, lidL - 6),
       new THREE.MeshStandardMaterial({
-        map: createGrillPlateTexture(),
-        roughness: 0.52,
-        metalness: 0.55
+        map: grillTex.map,
+        bumpMap: grillTex.bumpMap,
+        bumpScale: 0.24,
+        roughness: 0.48,
+        metalness: 0.58
       })
     );
     grillPlate.position.set(lidW / 2, 0.2, 0);
@@ -1400,13 +1643,41 @@ export class GameRenderer {
     group.add(backdrop);
     this.goalBackdrops[team] = backdropMat;
 
+    // Kaşar Duvarı (Goal Cheese Wall Barrier)
+    const wallGroup = new THREE.Group();
+    wallGroup.visible = false;
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xffd02b,
+      emissive: 0xff8c00,
+      emissiveIntensity: 0.55,
+      transparent: true,
+      opacity: 0.45,
+      roughness: 0.2,
+      side: THREE.DoubleSide
+    });
+    const wallPlane = new THREE.Mesh(new THREE.PlaneGeometry(gw * 2, gh), wallMat);
+    wallPlane.position.set(0, gh / 2, signZ * (hl - 0.15));
+    wallGroup.add(wallPlane);
+    const wallGrid = new THREE.Mesh(
+      new THREE.PlaneGeometry(gw * 2, gh, 10, 5),
+      new THREE.MeshBasicMaterial({ color: 0xfff3a1, wireframe: true, transparent: true, opacity: 0.65 })
+    );
+    wallGrid.position.set(0, gh / 2, signZ * (hl - 0.22));
+    wallGroup.add(wallGrid);
+    wallGroup.userData = { wallMat };
+    group.add(wallGroup);
+    this.goalWallMeshes[team] = wallGroup;
+
     this.arenaGroup.add(group);
   }
 
   buildBall() {
+    const ballTex = createKasarBallTextures();
     const ballMat = new THREE.MeshStandardMaterial({
-      map: createKasarBallTexture(),
-      roughness: 0.3,
+      map: ballTex.map,
+      bumpMap: ballTex.bumpMap,
+      bumpScale: 0.14,
+      roughness: 0.28,
       metalness: 0.08,
       emissive: 0x331d00,
       emissiveIntensity: 0.24
@@ -1429,6 +1700,22 @@ export class GameRenderer {
     this.ballShadowRing.rotation.x = -Math.PI / 2;
     this.ballShadowRing.position.y = 0.05;
     this.scene.add(this.ballShadowRing);
+
+    // Donmuş Kaşar (Frozen Ball Ice Cage)
+    this.ballIceShell = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(BALL.radius * 1.24, 1),
+      new THREE.MeshStandardMaterial({
+        color: 0x7dd3fc,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.48,
+        transparent: true,
+        opacity: 0.56,
+        roughness: 0.12,
+        metalness: 0.28
+      })
+    );
+    this.ballIceShell.visible = false;
+    this.scene.add(this.ballIceShell);
   }
 
   buildMysteryBox() {
@@ -1536,7 +1823,23 @@ export class GameRenderer {
     ring.position.set(x, y, z);
     ring.lookAt(x + dx, y, z + dz);
     this.scene.add(ring);
-    this.shockwaves.push({ mesh: ring, mat, life: 0.28, maxLife: 0.28 });
+    this.shockwaves.push({ mesh: ring, mat, life: 0.28, maxLife: 0.28, targetScale: 3.4 });
+  }
+
+  spawnBallShockwave(x, y, z, radius = 18) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffe600,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide
+    });
+    const ring = new THREE.Mesh(this.shockwaveGeo, mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.28, z);
+    this.scene.add(ring);
+    this.shockwaves.push({ mesh: ring, mat, life: 0.44, maxLife: 0.44, targetScale: Math.max(8, radius * 0.95) });
+    this.spawnParticles(x, Math.max(1.2, y), z, 0xffe600, 26, 17, 0.34);
+    this.spawnParticles(x, Math.max(1.2, y), z, 0x00e5ff, 18, 15, 0.28);
   }
 
   triggerGoalFlash(team) {
@@ -1784,13 +2087,16 @@ export class GameRenderer {
         continue;
       }
       const progress = 1 - sw.life / sw.maxLife;
-      sw.mesh.scale.setScalar(1 + progress * 3.4);
+      sw.mesh.scale.setScalar(1 + progress * (sw.targetScale || 3.4));
       sw.mat.opacity = (1 - progress) * 0.85;
     }
 
     // Menu orbit preview showing the entire Turkish Toast Machine Stadium!
     if (!isInMatch || !state) {
       if (this.mysteryBoxGroup) this.mysteryBoxGroup.visible = false;
+      if (this.ballIceShell) this.ballIceShell.visible = false;
+      if (this.goalWallMeshes.blue) this.goalWallMeshes.blue.visible = false;
+      if (this.goalWallMeshes.red) this.goalWallMeshes.red.visible = false;
       if (this.playerMeshes.size > 0) {
         for (const mesh of this.playerMeshes.values()) {
           this.scene.remove(mesh);
@@ -1842,8 +2148,42 @@ export class GameRenderer {
       });
     }
 
+    if (this.goalWallMeshes.blue) {
+      const bWall = (state.gw?.b || 0) > 0;
+      this.goalWallMeshes.blue.visible = bWall;
+      if (bWall) {
+        this.goalWallMeshes.blue.userData.wallMat.opacity = 0.36 + Math.sin(nowSec * 9) * 0.14;
+      }
+    }
+    if (this.goalWallMeshes.red) {
+      const rWall = (state.gw?.r || 0) > 0;
+      this.goalWallMeshes.red.visible = rWall;
+      if (rWall) {
+        this.goalWallMeshes.red.userData.wallMat.opacity = 0.36 + Math.sin(nowSec * 9) * 0.14;
+      }
+    }
+
     const b = state.ball;
     this.ballMesh.position.lerp(this._v1.set(b.x, b.y, b.z), Math.min(1, dt * 26));
+    if (this.ballIceShell) {
+      const isFrozen = Boolean(b.frozen);
+      this.ballIceShell.visible = isFrozen;
+      if (isFrozen) {
+        this.ballIceShell.position.copy(this.ballMesh.position);
+        this.ballIceShell.rotation.y += dt * 1.1;
+        if (Math.random() < 0.5) {
+          this.spawnParticles(
+            this.ballMesh.position.x + (Math.random() - 0.5) * 3.0,
+            this.ballMesh.position.y + (Math.random() - 0.5) * 2.5,
+            this.ballMesh.position.z + (Math.random() - 0.5) * 3.0,
+            0x38bdf8,
+            1,
+            2.8,
+            0.24
+          );
+        }
+      }
+    }
     const speedXZ = Math.hypot(b.vx, b.vz);
     if (speedXZ > 0.2) {
       this._axis.set(b.vz, 0, -b.vx).normalize();
@@ -1911,6 +2251,7 @@ export class GameRenderer {
         else if (p.powerupActive === 'giant') u.groundRingMat.color.setHex(POWERUPS.giant.colorHex);
         else if (p.powerupActive === 'stun_dash') u.groundRingMat.color.setHex(POWERUPS.stun_dash.colorHex);
         else if (p.powerupActive === 'flame_shot') u.groundRingMat.color.setHex(POWERUPS.flame_shot.colorHex);
+        else if (p.powerupActive === 'butter_turbo') u.groundRingMat.color.setHex(POWERUPS.butter_turbo.colorHex);
         else if ((p.shrinkTimer || 0) > 0) u.groundRingMat.color.setHex(POWERUPS.shrink_curse.colorHex);
         else u.groundRingMat.color.setHex(u.teamColor);
       }
@@ -1959,6 +2300,18 @@ export class GameRenderer {
           1,
           5.2,
           0.28
+        );
+      }
+
+      if (p.powerupActive === 'butter_turbo' && Math.random() < 0.7) {
+        this.spawnParticles(
+          mesh.position.x - Math.sin(p.yaw) * 0.9 + (Math.random() - 0.5) * 1.1,
+          mesh.position.y + 0.4 + Math.random() * 1.2,
+          mesh.position.z - Math.cos(p.yaw) * 0.9 + (Math.random() - 0.5) * 1.1,
+          Math.random() < 0.5 ? 0xffdf3b : 0xfff3a1,
+          1,
+          5.8,
+          0.26
         );
       }
 
