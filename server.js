@@ -84,6 +84,7 @@ const LEADERBOARD_FILE = process.env.LEADERBOARD_FILE || path.join(__dirname, 'l
 const leaderboardMap = new Map();
 let leaderboardSaveTimer = null;
 let lastSupabaseSyncAt = 0;
+let lastSupabaseError = null;
 
 function supabaseHeaders(extra = {}) {
   const headers = {
@@ -121,11 +122,15 @@ async function syncLeaderboardFromSupabase(force = false) {
     const url = `${SUPABASE_URL}/rest/v1/${encodeURIComponent(SUPABASE_TABLE)}?select=nick_key,name,goals,updated_at&order=goals.desc,updated_at.desc&limit=100`;
     const res = await fetch(url, { headers: supabaseHeaders() });
     if (!res.ok) {
-      console.warn(`[Supabase] Sync HTTP ${res.status}`);
+      const body = (await res.text().catch(() => '')).slice(0, 160);
+      lastSupabaseError = `sync HTTP ${res.status}: ${body}`;
+      console.warn(`[Supabase] ${lastSupabaseError}`);
       return;
     }
+    lastSupabaseError = null;
     const rows = await res.json();
     if (!Array.isArray(rows)) return;
+    let changed = false;
     for (const row of rows) {
       if (!row || typeof row.name !== 'string') continue;
       const cleanName = row.name.trim().slice(0, 18);
@@ -134,12 +139,17 @@ async function syncLeaderboardFromSupabase(force = false) {
       if (!key || !cleanName || goals <= 0) continue;
       const existing = leaderboardMap.get(key);
       const updatedMs = row.updated_at ? Date.parse(row.updated_at) || now : now;
-      if (!existing || goals >= existing.goals) {
+      if (!existing || goals > existing.goals || existing.name !== cleanName) {
         leaderboardMap.set(key, { name: cleanName, goals, lastAt: updatedMs });
+        changed = true;
       }
     }
+    if (changed) {
+      broadcastLeaderboardToAll();
+    }
   } catch (err) {
-    console.warn('[Supabase] Sync error:', err?.message || err);
+    lastSupabaseError = `sync error: ${err?.message || err}`;
+    console.warn('[Supabase]', lastSupabaseError);
   }
 }
 
@@ -153,6 +163,7 @@ async function persistGoalToSupabase(key, cleanName, fallbackGoals) {
       body: JSON.stringify({ p_nick_key: key, p_display_name: cleanName })
     });
     if (rpcRes.ok) {
+      lastSupabaseError = null;
       const data = await rpcRes.json().catch(() => null);
       const row = Array.isArray(data) ? data[0] : data;
       if (row && typeof row.goals === 'number') {
@@ -177,11 +188,16 @@ async function persistGoalToSupabase(key, cleanName, fallbackGoals) {
         updated_at: new Date().toISOString()
       })
     });
-    if (!upRes.ok) {
-      console.warn(`[Supabase] Upsert HTTP ${upRes.status}`);
+    if (upRes.ok) {
+      lastSupabaseError = null;
+    } else {
+      const body = (await upRes.text().catch(() => '')).slice(0, 160);
+      lastSupabaseError = `upsert HTTP ${upRes.status}: ${body}`;
+      console.warn(`[Supabase] ${lastSupabaseError}`);
     }
   } catch (err) {
-    console.warn('[Supabase] Persist error:', err?.message || err);
+    lastSupabaseError = `persist error: ${err?.message || err}`;
+    console.warn('[Supabase]', lastSupabaseError);
   }
 }
 
@@ -191,7 +207,9 @@ app.get('/health', (_req, res) => {
     rooms: rooms.size,
     players: wss.clients.size,
     uptimeSec: Math.round(process.uptime()),
-    supabaseLeaderboard: supabaseEnabled
+    supabaseLeaderboard: supabaseEnabled,
+    leaderboardCount: leaderboardMap.size,
+    supabaseError: lastSupabaseError
   });
 });
 
@@ -2599,6 +2617,10 @@ wss.on('connection', (ws, req) => {
     leaderboard: getTopLeaderboard(10),
     leaderboardStorage: supabaseEnabled ? 'supabase' : 'local'
   });
+
+  if (supabaseEnabled && leaderboardMap.size === 0) {
+    syncLeaderboardFromSupabase(true);
+  }
 
   ws.on('message', (raw) => {
     const nowPacket = Date.now();
