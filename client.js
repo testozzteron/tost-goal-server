@@ -136,6 +136,8 @@ let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
 let isLobbyOverlayOpen = false;
 let isTabScoreboardOpen = false;
+let prevMeGrounded = true;
+let meAirPeakY = 0;
 let draggedPlayerId = null;
 let isGameChatOpen = false;
 let gameChatOpenedAt = 0;
@@ -270,6 +272,8 @@ function setScreen(which) {
   if (which !== 'game') {
     closeGameChat();
     isTabScoreboardOpen = false;
+    prevMeGrounded = true;
+    meAirPeakY = 0;
     if (hudTabScoreboard) hudTabScoreboard.classList.add('hidden');
     sound.stopGoalAnthem(0.2);
     renderer.exitPointerLockSafe();
@@ -958,6 +962,7 @@ function handleStateEvents(events) {
       sound.playKick(ev.intensity || 0.5, false);
       renderer.spawnParticles(ev.x, ev.y, ev.z, 0xffe066, 8, 8, 0.24);
     } else if (ev.type === 'ball_bounce') {
+      sound.playBallBounce(ev.intensity || 0.55);
       renderer.spawnParticles(ev.x, 0.25, ev.z, 0xfff08a, 7, 6 + (ev.intensity || 0.5) * 6, 0.22);
     } else if (ev.type === 'power_hit') {
       sound.playKick(1.0, true);
@@ -1157,6 +1162,16 @@ function updateHud(state) {
   }
 
   if (me) {
+    if (!me.grounded) {
+      if ((me.y || 0) > meAirPeakY) meAirPeakY = me.y || 0;
+    } else if (!prevMeGrounded && meAirPeakY > 0.65) {
+      sound.playLand(Math.min(1, meAirPeakY / 5.5));
+      meAirPeakY = 0;
+    } else {
+      meAirPeakY = 0;
+    }
+    prevMeGrounded = Boolean(me.grounded);
+
     const stam = Math.round(me.stamina);
     hudStaminaNum.textContent = String(stam);
     hudStaminaFill.style.width = `${stam}%`;

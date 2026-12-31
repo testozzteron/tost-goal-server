@@ -20,6 +20,7 @@ class SoundEngine {
     this.sfxUrls = {};
     this.sfxBuffers = {};
     this.sfxLoadingUrls = {};
+    this._noiseCache = new Map();
 
     // Per-Player Goal Anthems cache & playback (zero-latency!)
     this.anthemUrls = [];
@@ -233,6 +234,23 @@ class SoundEngine {
     }
   }
 
+  _getSoftNoiseBuffer(durSec = 0.16) {
+    const key = String(durSec);
+    if (this._noiseCache.has(key)) return this._noiseCache.get(key);
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * durSec));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    // Smooth brown/pink-tinted noise (much softer & warmer than harsh raw white noise!)
+    let prev = 0;
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      prev = prev * 0.65 + (Math.random() * 2 - 1) * 0.35;
+      data[i] = prev * env;
+    }
+    this._noiseCache.set(key, buf);
+    return buf;
+  }
+
   async _loadSfxBuffer(slotId, url) {
     if (!this.ctx || this.sfxLoadingUrls[slotId] === url) return;
     this.sfxLoadingUrls[slotId] = url;
@@ -303,49 +321,68 @@ class SoundEngine {
   playJump() {
     this._playCustomOrFallback('jump', () => {
       const now = this.ctx.currentTime;
+      const v = 0.96 + Math.random() * 0.09; // subtle natural pitch variation
+
+      // Warm, bouncy sine "boing-pop"
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(220, now);
-      osc.frequency.exponentialRampToValueAtTime(520, now + 0.14);
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.frequency.setValueAtTime(185 * v, now);
+      osc.frequency.exponentialRampToValueAtTime(435 * v, now + 0.11);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.17, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
       osc.connect(gain).connect(this.sfxGain);
       osc.start(now);
-      osc.stop(now + 0.17);
+      osc.stop(now + 0.15);
+
+      // Soft warm harmonic shimmer
+      const over = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      over.type = 'triangle';
+      over.frequency.setValueAtTime(370 * v, now);
+      over.frequency.exponentialRampToValueAtTime(660 * v, now + 0.08);
+      og.gain.setValueAtTime(0.045, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      over.connect(og).connect(this.sfxGain);
+      over.start(now);
+      over.stop(now + 0.1);
     }, 0.85);
   }
 
   playAirDash() {
     this._playCustomOrFallback('air_dash', () => {
       const now = this.ctx.currentTime;
+      const v = 0.96 + Math.random() * 0.08;
+
+      // Smooth low sine boost punch
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(540, now);
-      osc.frequency.exponentialRampToValueAtTime(140, now + 0.22);
-      gain.gain.setValueAtTime(0.24, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(310 * v, now);
+      osc.frequency.exponentialRampToValueAtTime(115 * v, now + 0.16);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.2, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
       osc.connect(gain).connect(this.sfxGain);
       osc.start(now);
-      osc.stop(now + 0.25);
+      osc.stop(now + 0.19);
 
-      const bufferSize = Math.floor(this.ctx.sampleRate * 0.18);
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
-      }
+      // Silky low-passed air whoosh (zero harsh hiss!)
       const noise = this.ctx.createBufferSource();
-      noise.buffer = buffer;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1400, now);
-      filter.frequency.exponentialRampToValueAtTime(450, now + 0.18);
+      noise.buffer = this._getSoftNoiseBuffer(0.17);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.1;
+      bp.frequency.setValueAtTime(1150 * v, now);
+      bp.frequency.exponentialRampToValueAtTime(360 * v, now + 0.16);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2200;
       const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(0.2, now);
-      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      noise.connect(filter).connect(nGain).connect(this.sfxGain);
+      nGain.gain.setValueAtTime(0.26, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+      noise.connect(bp).connect(lp).connect(nGain).connect(this.sfxGain);
       noise.start(now);
     }, 0.9);
   }
@@ -354,21 +391,89 @@ class SoundEngine {
     const slot = isPower ? 'power_hit' : 'kick';
     this._playCustomOrFallback(slot, () => {
       const now = this.ctx.currentTime;
+      const v = 0.95 + Math.random() * 0.1;
+      const amt = Math.max(0.35, Math.min(1.0, intensity));
+
+      // Warm rubbery soccer-ball "thoomp" (pure sine body, zero grating sawtooth!)
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = isPower ? 'sawtooth' : 'sine';
-      const startFreq = isPower ? 210 : 150 + intensity * 60;
-      osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + (isPower ? 0.2 : 0.13));
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime((isPower ? 205 : 155 + amt * 45) * v, now);
+      osc.frequency.exponentialRampToValueAtTime((isPower ? 42 : 56) * v, now + (isPower ? 0.21 : 0.12));
 
-      const vol = Math.min(0.35, (isPower ? 0.28 : 0.16) + intensity * 0.12);
-      gain.gain.setValueAtTime(vol, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + (isPower ? 0.22 : 0.14));
-
+      const vol = isPower ? 0.34 : 0.15 + amt * 0.12;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isPower ? 0.24 : 0.14));
       osc.connect(gain).connect(this.sfxGain);
       osc.start(now);
-      osc.stop(now + 0.24);
+      osc.stop(now + (isPower ? 0.25 : 0.15));
+
+      // Soft warm leather tap transient (heavily low-passed!)
+      const tap = this.ctx.createBufferSource();
+      tap.buffer = this._getSoftNoiseBuffer(0.05);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = isPower ? 1200 : 720;
+      const tGain = this.ctx.createGain();
+      tGain.gain.setValueAtTime(isPower ? 0.22 : 0.09 + amt * 0.06, now);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      tap.connect(lp).connect(tGain).connect(this.sfxGain);
+      tap.start(now);
+
+      if (isPower) {
+        // Warm booming triangle overtone for rocket power shots
+        const sub = this.ctx.createOscillator();
+        const subLp = this.ctx.createBiquadFilter();
+        subLp.type = 'lowpass';
+        subLp.frequency.value = 950;
+        const sg = this.ctx.createGain();
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(140 * v, now);
+        sub.frequency.exponentialRampToValueAtTime(48 * v, now + 0.18);
+        sg.gain.setValueAtTime(0.14, now);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+        sub.connect(subLp).connect(sg).connect(this.sfxGain);
+        sub.start(now);
+        sub.stop(now + 0.21);
+      }
     }, isPower ? 1.0 : Math.max(0.55, intensity));
+  }
+
+  playLand(intensity = 0.7) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const g = Math.max(0.25, Math.min(0.85, intensity * 0.7));
+    const v = 0.94 + Math.random() * 0.12;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(102 * v, now);
+    osc.frequency.exponentialRampToValueAtTime(44 * v, now + 0.075);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.13 * g, now + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(gain).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  playBallBounce(intensity = 0.55) {
+    if (!this._ready()) return;
+    const now = this.ctx.currentTime;
+    const g = Math.max(0.2, Math.min(0.75, intensity * 0.65));
+    const v = 0.95 + Math.random() * 0.1;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(138 * v, now);
+    osc.frequency.exponentialRampToValueAtTime(70 * v, now + 0.068);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11 * g, now + 0.007);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain).connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
   }
 
   playBoostPickup() {
