@@ -176,8 +176,48 @@ export const DEFAULT_SETTINGS = {
   botFill: '2v2',
   mapSize: 'normal',
   goalSize: 'normal',
+  powerupsEnabled: true,
+  powerupIntervalSec: 30,
   isPublic: true
 };
+
+export const POWERUPS = {
+  magnet: {
+    id: 'magnet',
+    name: '🧲 Kaşar Mıknatısı',
+    short: 'MIKNATIS',
+    desc: 'Topu alanın içindeyken kendine çeker!',
+    duration: 8.0,
+    radius: 17.5,
+    pullAccel: 46,
+    color: '#00e5ff',
+    colorHex: 0x00e5ff
+  },
+  giant: {
+    id: 'giant',
+    name: '🦖 Dev Tost',
+    short: 'DEV TOST',
+    desc: 'Kocaman ol, hitbox & şut gücün büyüsün!',
+    duration: 10.0,
+    scale: 1.85,
+    kickMult: 1.28,
+    color: '#ff9500',
+    colorHex: 0xff9500
+  },
+  stun_dash: {
+    id: 'stun_dash',
+    name: '⚡ Şok Dashi',
+    short: 'ŞOK DASHİ',
+    desc: 'Rakibe dash atınca 3.5 sn sersemlet!',
+    duration: 9.0,
+    stunDuration: 3.5,
+    color: '#ffe600',
+    colorHex: 0xffe600
+  }
+};
+
+export const POWERUP_IDS = ['magnet', 'giant', 'stun_dash'];
+export const POWERUP_BOX = { radius: 2.15, x: 0, z: 0 };
 
 export const GOAL_ANTHEMS = [
   { id: 'demba_ba', name: '🦅 Demba Ba', url: './demba_ba.mp3' },

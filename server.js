@@ -17,6 +17,9 @@ import {
   GOAL_PRESETS,
   MAP_PRESETS,
   PLAYER,
+  POWERUPS,
+  POWERUP_BOX,
+  POWERUP_IDS,
   QUICK_CHATS,
   TICK_RATE,
   computeArenaConfig
@@ -267,8 +270,12 @@ function sanitizeSettings(raw, prev = DEFAULT_SETTINGS) {
     : prev.botFill;
   const mapSize = MAP_PRESETS[raw?.mapSize] ? raw.mapSize : (prev.mapSize || 'normal');
   const goalSize = GOAL_PRESETS[raw?.goalSize] ? raw.goalSize : (prev.goalSize || 'normal');
+  const powerupsEnabled = typeof raw?.powerupsEnabled === 'boolean' ? raw.powerupsEnabled : (prev.powerupsEnabled ?? true);
+  const powerupIntervalSec = [15, 30, 60, 120].includes(Number(raw?.powerupIntervalSec))
+    ? Number(raw.powerupIntervalSec)
+    : (prev.powerupIntervalSec || 30);
   const isPublic = typeof raw?.isPublic === 'boolean' ? raw.isPublic : prev.isPublic;
-  return { durationSec, scoreLimit, botFill, mapSize, goalSize, isPublic };
+  return { durationSec, scoreLimit, botFill, mapSize, goalSize, powerupsEnabled, powerupIntervalSec, isPublic };
 }
 
 function sendJson(ws, payload) {
@@ -312,6 +319,12 @@ class Room {
     this.entities = new Map();
     this.ball = this.createBall();
     this.pads = this.buildPads();
+    this.powerupBox = {
+      active: false,
+      x: POWERUP_BOX.x,
+      z: POWERUP_BOX.z,
+      nextSpawnIn: this.settings.powerupIntervalSec
+    };
     this.events = [];
     this.tickCount = 0;
     this.lastCountdownDigit = 0;
@@ -638,8 +651,31 @@ class Room {
       lastJumpSeq: prev ? prev.lastJumpSeq : 0,
       botJumpSeq: 0,
       botDashCooldown: 0,
+      powerupHeld: prev ? prev.powerupHeld : null,
+      powerupActive: null,
+      powerupTimer: 0,
+      stunTimer: 0,
       goals: prev ? prev.goals : 0,
       touches: prev ? prev.touches : 0
+    });
+  }
+
+  activatePowerup(ent) {
+    if (!ent || !ent.powerupHeld || ent.stunTimer > 0 || this.phase !== 'playing') return;
+    const def = POWERUPS[ent.powerupHeld];
+    if (!def) return;
+    ent.powerupActive = ent.powerupHeld;
+    ent.powerupTimer = def.duration;
+    ent.powerupHeld = null;
+    this.events.push({
+      type: 'powerup_activate',
+      id: ent.id,
+      name: ent.name,
+      team: ent.team,
+      powerup: ent.powerupActive,
+      x: ent.x,
+      y: ent.y,
+      z: ent.z
     });
   }
 
@@ -651,6 +687,12 @@ class Room {
     this.winner = null;
     this.lastGoalInfo = null;
     this.entities.clear();
+    this.powerupBox = {
+      active: false,
+      x: POWERUP_BOX.x,
+      z: POWERUP_BOX.z,
+      nextSpawnIn: this.settings.powerupIntervalSec
+    };
 
     const blueHumans = [];
     const redHumans = [];
@@ -735,6 +777,10 @@ class Room {
       pad.active = true;
       pad.respawnTimer = 0;
     }
+    if (this.powerupBox.active) {
+      this.powerupBox.active = false;
+      this.powerupBox.nextSpawnIn = Math.min(this.powerupBox.nextSpawnIn, 5);
+    }
 
     let blueSlot = 0;
     let redSlot = 0;
@@ -759,6 +805,9 @@ class Room {
       ent.usedAirDash = false;
       ent.wallResetCooldown = 0;
       ent.dashTimer = 0;
+      ent.powerupActive = null;
+      ent.powerupTimer = 0;
+      ent.stunTimer = 0;
       ent.celebrationType = null;
       ent.celebrationTime = 0;
     }
@@ -805,6 +854,14 @@ class Room {
     if (p.celebrationType) {
       obj.cel = p.celebrationType;
       obj.ct = Math.round((p.celebrationTime || 0) * 1000) / 1000;
+    }
+    if (p.powerupHeld) obj.ph = p.powerupHeld;
+    if (p.powerupActive) {
+      obj.pa = p.powerupActive;
+      obj.pt = Math.round(p.powerupTimer * 10) / 10;
+    }
+    if (p.stunTimer > 0) {
+      obj.stT = Math.round(p.stunTimer * 10) / 10;
     }
     return obj;
   }
@@ -1075,15 +1132,81 @@ class Room {
       }
     }
 
-    // 2. Step players & bots
+    // 1b. Update Center Mystery (?) Power-Up Box
     const entityList = Array.from(this.entities.values());
+    if (!isCelebration && this.settings.powerupsEnabled) {
+      if (!this.powerupBox.active) {
+        this.powerupBox.nextSpawnIn -= dt;
+        if (this.powerupBox.nextSpawnIn <= 0) {
+          this.powerupBox.active = true;
+          this.powerupBox.nextSpawnIn = this.settings.powerupIntervalSec;
+          this.events.push({ type: 'powerup_spawn', x: POWERUP_BOX.x, z: POWERUP_BOX.z });
+        }
+      } else {
+        for (const p of entityList) {
+          if (p.stunTimer > 0) continue;
+          const pr = p.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
+          const dx = p.x - POWERUP_BOX.x;
+          const dz = p.z - POWERUP_BOX.z;
+          if (p.y < 4.5 && dx * dx + dz * dz < (pr + POWERUP_BOX.radius) ** 2) {
+            this.powerupBox.active = false;
+            this.powerupBox.nextSpawnIn = this.settings.powerupIntervalSec;
+            const pid = POWERUP_IDS[Math.floor(Math.random() * POWERUP_IDS.length)];
+            p.powerupHeld = pid;
+            this.events.push({
+              type: 'powerup_pickup',
+              id: p.id,
+              name: p.name,
+              team: p.team,
+              powerup: pid,
+              x: POWERUP_BOX.x,
+              z: POWERUP_BOX.z
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    // 2. Step players & bots
     for (const p of entityList) {
       if (isCelebration && p.celebrationType) {
         p.celebrationTime = (p.celebrationTime || 0) + dt;
         continue;
       }
+
+      // Tick power-up & stun timers
+      if (p.powerupTimer > 0) {
+        p.powerupTimer = Math.max(0, p.powerupTimer - dt);
+        if (p.powerupTimer <= 0) {
+          p.powerupActive = null;
+        }
+      }
+      if (p.stunTimer > 0) {
+        p.stunTimer = Math.max(0, p.stunTimer - dt);
+      }
+
+      // Bot auto-activation of held power-ups
+      if (p.isBot && !isCelebration && p.powerupHeld && p.stunTimer <= 0) {
+        if (p.powerupHeld === 'giant') {
+          this.activatePowerup(p);
+        } else if (p.powerupHeld === 'magnet') {
+          if (Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < POWERUPS.magnet.radius) {
+            this.activatePowerup(p);
+          }
+        } else if (p.powerupHeld === 'stun_dash') {
+          const hasCloseEnemy = entityList.some(
+            (o) => o.team !== p.team && Math.hypot(o.x - p.x, o.z - p.z) < 18
+          );
+          if (hasCloseEnemy) this.activatePowerup(p);
+        }
+      }
+
+      const isStunned = p.stunTimer > 0;
       let input;
-      if (p.isBot) {
+      if (isStunned) {
+        input = { moveX: 0, moveZ: 0, sprint: false, jumpSeq: p.lastJumpSeq };
+      } else if (p.isBot) {
         input = isCelebration
           ? { moveX: 0, moveZ: 0, sprint: false, jumpSeq: p.botJumpSeq }
           : this.computeBotInput(p, dt);
@@ -1268,21 +1391,25 @@ class Room {
         p.grounded = false;
       }
 
+      // Giant Toast scaled hitbox!
+      const pRadius = p.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
+      const pHeight = p.powerupActive === 'giant' ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
+
       // Ceiling
-      if (p.y + PLAYER.height > this.arena.height) {
-        p.y = this.arena.height - PLAYER.height;
+      if (p.y + pHeight > this.arena.height) {
+        p.y = this.arena.height - pHeight;
         if (p.vy > 0) p.vy = 0;
       }
 
       // Arena walls & beveled corners
-      this.resolveArenaBounds(p, PLAYER.radius, PLAYER.height, 0.25, false);
+      this.resolveArenaBounds(p, pRadius, pHeight, 0.25, false);
 
       // Boost pad pickup
       for (const pad of this.pads) {
         if (!pad.active) continue;
         const dx = p.x - pad.x;
         const dz = p.z - pad.z;
-        if (p.y < 2.2 && dx * dx + dz * dz < (PLAYER.radius + BOOST_PADS.radius) ** 2) {
+        if (p.y < 2.2 + (pHeight - PLAYER.height) * 0.3 && dx * dx + dz * dz < (pRadius + BOOST_PADS.radius) ** 2) {
           pad.active = false;
           pad.respawnTimer = BOOST_PADS.respawnTime;
           p.stamina = Math.min(PLAYER.maxStamina, p.stamina + BOOST_PADS.staminaRestore);
@@ -1291,44 +1418,119 @@ class Room {
       }
     }
 
-    // 3. Player-vs-Player bumps
+    // 3. Player-vs-Player bumps + Giant weight + Şok Dashi Stun!
     for (let i = 0; i < entityList.length; i++) {
       for (let j = i + 1; j < entityList.length; j++) {
         const a = entityList[i];
         const b = entityList[j];
+        const rA = a.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
+        const hA = a.powerupActive === 'giant' ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
+        const rB = b.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
+        const hB = b.powerupActive === 'giant' ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
+
         const dy = Math.abs(a.y - b.y);
-        if (dy > PLAYER.height * 0.9) continue;
+        if (dy > Math.max(hA, hB) * 0.95) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz);
-        const minDist = PLAYER.radius * 2;
+
+        const aShock = !isCelebration && a.team !== b.team && a.powerupActive === 'stun_dash' && a.dashTimer > 0;
+        const bShock = !isCelebration && a.team !== b.team && b.powerupActive === 'stun_dash' && b.dashTimer > 0;
+        const minDist = rA + rB + (aShock || bShock ? 0.95 : 0);
+
         if (dist > 0.001 && dist < minDist) {
           const nx = dx / dist;
           const nz = dz / dist;
-          const overlap = (minDist - dist) * 0.5;
-          a.x -= nx * overlap;
-          a.z -= nz * overlap;
-          b.x += nx * overlap;
-          b.z += nz * overlap;
+          const bodyDist = rA + rB;
+          if (dist < bodyDist) {
+            const overlap = (bodyDist - dist) * 0.5;
+            a.x -= nx * overlap;
+            a.z -= nz * overlap;
+            b.x += nx * overlap;
+            b.z += nz * overlap;
 
-          const rvx = b.vx - a.vx;
-          const rvz = b.vz - a.vz;
-          const relNormal = rvx * nx + rvz * nz;
-          if (relNormal < 0) {
-            const impulse = -relNormal * 0.75;
-            const aDashBonus = a.dashTimer > 0 ? 10 : 0;
-            const bDashBonus = b.dashTimer > 0 ? 10 : 0;
-            a.vx -= nx * (impulse + bDashBonus);
-            a.vz -= nz * (impulse + bDashBonus);
-            b.vx += nx * (impulse + aDashBonus);
-            b.vz += nz * (impulse + aDashBonus);
+            const rvx = b.vx - a.vx;
+            const rvz = b.vz - a.vz;
+            const relNormal = rvx * nx + rvz * nz;
+            if (relNormal < 0) {
+              const impulse = -relNormal * 0.75;
+              const aDashBonus = a.dashTimer > 0 ? 10 : 0;
+              const bDashBonus = b.dashTimer > 0 ? 10 : 0;
+              const aMass = a.powerupActive === 'giant' ? 1.55 : 1.0;
+              const bMass = b.powerupActive === 'giant' ? 1.55 : 1.0;
+              a.vx -= nx * ((impulse + bDashBonus) * (bMass / aMass));
+              a.vz -= nz * ((impulse + bDashBonus) * (bMass / aMass));
+              b.vx += nx * ((impulse + aDashBonus) * (aMass / bMass));
+              b.vz += nz * ((impulse + aDashBonus) * (aMass / bMass));
+            }
+          }
+
+          if (aShock && b.stunTimer <= 0.3) {
+            b.stunTimer = POWERUPS.stun_dash.stunDuration;
+            b.vx += nx * 16;
+            b.vz += nz * 16;
+            b.vy = Math.max(b.vy, 5.5);
+            b.grounded = false;
+            this.events.push({
+              type: 'player_stunned',
+              id: b.id,
+              byId: a.id,
+              name: b.name,
+              byName: a.name,
+              x: b.x,
+              y: b.y + 1.2,
+              z: b.z
+            });
+          }
+          if (bShock && a.stunTimer <= 0.3) {
+            a.stunTimer = POWERUPS.stun_dash.stunDuration;
+            a.vx -= nx * 16;
+            a.vz -= nz * 16;
+            a.vy = Math.max(a.vy, 5.5);
+            a.grounded = false;
+            this.events.push({
+              type: 'player_stunned',
+              id: a.id,
+              byId: b.id,
+              name: a.name,
+              byName: b.name,
+              x: a.x,
+              y: a.y + 1.2,
+              z: a.z
+            });
           }
         }
       }
     }
 
-    // 4. Step Kaşar Cheese Ball
+    // 4. Step Kaşar Cheese Ball (+ Kaşar Mıknatısı magnetic pull!)
     const ball = this.ball;
+    if (!isCelebration) {
+      for (const p of entityList) {
+        if (p.powerupActive !== 'magnet' || p.stunTimer > 0) continue;
+        const tx = p.x + Math.sin(p.yaw) * 1.4;
+        const ty = p.y + 1.8;
+        const tz = p.z + Math.cos(p.yaw) * 1.4;
+        const dx = tx - ball.x;
+        const dy = ty - ball.y;
+        const dz = tz - ball.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > 0.5 && dist < POWERUPS.magnet.radius) {
+          const falloff = 0.45 + 0.55 * (1 - dist / POWERUPS.magnet.radius);
+          const pull = POWERUPS.magnet.pullAccel * falloff * dt;
+          ball.vx += (dx / dist) * pull;
+          ball.vy += (dy / dist) * pull * 0.42;
+          ball.vz += (dz / dist) * pull;
+          const spd = Math.hypot(ball.vx, ball.vy, ball.vz);
+          if (spd > BALL.maxSpeed) {
+            const sc = BALL.maxSpeed / spd;
+            ball.vx *= sc;
+            ball.vy *= sc;
+            ball.vz *= sc;
+          }
+        }
+      }
+    }
     ball.vy -= BALL.gravity * dt;
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
@@ -1373,18 +1575,21 @@ class Room {
 
     this.resolveArenaBounds(ball, BALL.radius, BALL.radius * 2, BALL.wallBounce, true);
 
-    // 5. Player-vs-Ball collisions
+    // 5. Player-vs-Ball collisions (with Giant Toast bigger hitbox & kick!)
     if (!isCelebration) {
       for (const p of entityList) {
+        const isGiant = p.powerupActive === 'giant';
+        const pRadius = isGiant ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
+        const pHeight = isGiant ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
         const pcx = p.x;
-        const pcy = p.y + 1.15;
+        const pcy = p.y + pHeight * 0.5;
         const pcz = p.z;
 
         const dx = ball.x - pcx;
         const dy = ball.y - pcy;
         const dz = ball.z - pcz;
         const dist = Math.hypot(dx, dy, dz);
-        const minDist = PLAYER.radius + BALL.radius;
+        const minDist = pRadius + BALL.radius;
 
         if (dist > 0.001 && dist < minDist) {
           const nx = dx / dist;
@@ -1398,7 +1603,8 @@ class Room {
 
           const playerSpeed = Math.hypot(p.vx, p.vy, p.vz);
           const isPowerDash = p.dashTimer > 0;
-          const multiplier = isPowerDash ? 1.48 : p.sprinting ? 1.22 : 1.0;
+          const giantMult = isGiant ? POWERUPS.giant.kickMult : 1.0;
+          const multiplier = (isPowerDash ? 1.48 : p.sprinting ? 1.22 : 1.0) * giantMult;
 
           const baseKick = Math.max(10.5, playerSpeed * 1.12) * multiplier;
           const relVx = ball.vx - p.vx;
@@ -1746,6 +1952,9 @@ class Room {
       },
       players,
       pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
+      pbox: this.settings.powerupsEnabled
+        ? { a: this.powerupBox.active ? 1 : 0, t: this.powerupBox.active ? 0 : Math.max(0, Math.ceil(this.powerupBox.nextSpawnIn)) }
+        : null,
       arenaConfig: { mapSize: this.settings.mapSize, goalSize: this.settings.goalSize },
       celebration: this.phase === 'goal_celebration' ? (this.lastGoalInfo?.celebration || null) : null,
       events: this.events
@@ -2111,6 +2320,14 @@ wss.on('connection', (ws, req) => {
         if (room.skipVotes.size >= room.getRequiredSkipVotes()) {
           room.finishReplay();
         }
+        break;
+      }
+
+      case 'use_powerup': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.phase !== 'playing') return;
+        const ent = room.entities.get(client.id);
+        if (ent) room.activatePowerup(ent);
         break;
       }
 

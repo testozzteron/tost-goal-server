@@ -1,4 +1,4 @@
-import { COSMETICS, DEFAULT_NAMES, GOAL_ANTHEMS, GOAL_CELEBRATIONS } from './constants.js';
+import { COSMETICS, DEFAULT_NAMES, GOAL_ANTHEMS, GOAL_CELEBRATIONS, POWERUPS } from './constants.js';
 import { sound } from './audio.js';
 import { GameRenderer } from './renderer.js';
 
@@ -38,6 +38,8 @@ const selScoreLimit = document.getElementById('sel-score-limit');
 const selBotFill = document.getElementById('sel-bot-fill');
 const selMapSize = document.getElementById('sel-map-size');
 const selGoalSize = document.getElementById('sel-goal-size');
+const selPowerups = document.getElementById('sel-powerups');
+const selPowerupInterval = document.getElementById('sel-powerup-interval');
 const selPublic = document.getElementById('sel-public');
 const hostOnlyTag = document.getElementById('host-only-tag');
 const lobbyChatLog = document.getElementById('lobby-chat-log');
@@ -56,6 +58,8 @@ const hudOvertime = document.getElementById('hud-overtime');
 const hudStaminaNum = document.getElementById('hud-stamina-num');
 const hudStaminaFill = document.getElementById('hud-stamina-fill');
 const hudAirDashBadge = document.getElementById('hud-airdash-badge');
+const hudPowerupBox = document.getElementById('hud-powerup-box');
+const hudPowerupText = document.getElementById('hud-powerup-text');
 const hudControls = document.getElementById('hud-controls');
 const sliderPopoverSens = document.getElementById('slider-popover-sens');
 const lblPopoverSens = document.getElementById('lbl-popover-sens');
@@ -406,6 +410,13 @@ function renderLobby(lobby) {
   selBotFill.disabled = !isHost || matchActive;
   selMapSize.disabled = !isHost || matchActive;
   selGoalSize.disabled = !isHost || matchActive;
+  if (selPowerups) selPowerups.disabled = !isHost || matchActive;
+  const powerupsOn = lobby.settings.powerupsEnabled !== false;
+  if (selPowerups) selPowerups.value = String(powerupsOn);
+  if (selPowerupInterval) {
+    selPowerupInterval.value = String(lobby.settings.powerupIntervalSec || 30);
+    selPowerupInterval.disabled = !isHost || matchActive || !powerupsOn;
+  }
   selPublic.disabled = !isHost || matchActive;
 
   selDuration.value = String(lobby.settings.durationSec);
@@ -751,6 +762,10 @@ function hydrateState(msg) {
         dashDirZ: p.dz || 0,
         celebrating: p.cel || null,
         celebrationTime: p.ct || 0,
+        powerupHeld: p.ph || null,
+        powerupActive: p.pa || null,
+        powerupTimer: p.pt || 0,
+        stunTimer: p.stT || 0,
         goals: p.g || 0
       };
     });
@@ -795,6 +810,36 @@ function handleStateEvents(events) {
     } else if (ev.type === 'boost_pickup') {
       if (ev.id === myId) sound.playBoostPickup();
       renderer.spawnParticles(ev.x, 1.0, ev.z, 0xfff3a1, 12, 8, 0.25);
+    } else if (ev.type === 'powerup_spawn') {
+      sound.playBoostPickup();
+      renderer.spawnParticles(0, 2.2, 0, 0xffd02b, 20, 11, 0.3);
+      showNotify('❓ Ortada Özel Güç Kutusu Çıktı! İlk alan kapar!', 2600);
+    } else if (ev.type === 'powerup_pickup') {
+      sound.playBoostPickup();
+      const def = POWERUPS[ev.powerup];
+      renderer.spawnParticles(0, 2.0, 0, def?.colorHex || 0xffd02b, 22, 12, 0.28);
+      if (ev.id === myId && def) {
+        showNotify(`🎁 ${def.name} aldın! Kullanmak için [E] bas!`, 3400);
+      } else if (def) {
+        pushQuickChat('❓ Kutu', `${ev.name} özel güç aldı!`, ev.team, 3500);
+      }
+    } else if (ev.type === 'powerup_activate') {
+      sound.playAirDash();
+      const def = POWERUPS[ev.powerup];
+      renderer.spawnShockwave(ev.x, ev.y + 1.0, ev.z, 0, 1, def?.colorHex || 0x00e5ff);
+      renderer.spawnParticles(ev.x, ev.y + 1.2, ev.z, def?.colorHex || 0x00e5ff, 20, 13, 0.28);
+      if (def) {
+        pushQuickChat(ev.name, `${def.name} aktif!`, ev.team, 3500);
+      }
+    } else if (ev.type === 'player_stunned') {
+      sound.playPostClang();
+      renderer.spawnShockwave(ev.x, ev.y, ev.z, 0, 1, 0xffe600);
+      renderer.spawnParticles(ev.x, ev.y, ev.z, 0xffe600, 24, 14, 0.28);
+      if (ev.id === myId) {
+        showBanner('⚡ SERSEMLEDİN!', `${ev.byName} şok dashi attı! (3.5 sn)`, 1600);
+      } else {
+        pushQuickChat('⚡ Şok', `${ev.byName} → ${ev.name} sersemletti!`, 'gold', 3500);
+      }
     } else if (ev.type === 'goal') {
       if (ev.goalAnthem && ev.goalAnthem.url) {
         sound.playGoalAnthem(ev.goalAnthem.url);
@@ -871,6 +916,32 @@ function updateHud(state) {
   }
 
   const me = state.players.find((p) => p.id === myId);
+  if (hudPowerupBox && hudPowerupText) {
+    const pbox = state.pbox;
+    if (!pbox && !me?.powerupHeld && !me?.powerupActive && !(me?.stunTimer > 0)) {
+      hudPowerupBox.classList.add('hidden');
+    } else {
+      hudPowerupBox.classList.remove('hidden', 'box-ready', 'has-power', 'active-power', 'stunned');
+      if (me && me.stunTimer > 0) {
+        hudPowerupBox.classList.add('stunned');
+        hudPowerupText.textContent = `💫 SERSEMLEDİN! (${me.stunTimer.toFixed(1)}s)`;
+      } else if (me && me.powerupActive) {
+        const def = POWERUPS[me.powerupActive];
+        hudPowerupBox.classList.add('active-power');
+        hudPowerupText.textContent = `⚡ ${def ? def.name : me.powerupActive} — ${me.powerupTimer.toFixed(1)}s`;
+      } else if (me && me.powerupHeld) {
+        const def = POWERUPS[me.powerupHeld];
+        hudPowerupBox.classList.add('has-power');
+        hudPowerupText.textContent = `🎁 ${def ? def.name : me.powerupHeld} — [E] KULLAN!`;
+      } else if (pbox?.a === 1) {
+        hudPowerupBox.classList.add('box-ready');
+        hudPowerupText.textContent = '❓ ORTADA ÖZEL GÜÇ KUTUSU ÇIKTI!';
+      } else if (pbox) {
+        hudPowerupText.textContent = `❓ Özel Güç Kutusu: ${pbox.t}s`;
+      }
+    }
+  }
+
   if (me) {
     const stam = Math.round(me.stamina);
     hudStaminaNum.textContent = String(stam);
@@ -997,6 +1068,8 @@ function emitSettings() {
       botFill: selBotFill.value,
       mapSize: selMapSize.value,
       goalSize: selGoalSize.value,
+      powerupsEnabled: selPowerups ? selPowerups.value === 'true' : true,
+      powerupIntervalSec: selPowerupInterval ? Number(selPowerupInterval.value) : 30,
       isPublic: selPublic.value === 'true'
     }
   });
@@ -1006,6 +1079,8 @@ selScoreLimit.onchange = emitSettings;
 selBotFill.onchange = emitSettings;
 selMapSize.onchange = emitSettings;
 selGoalSize.onchange = emitSettings;
+if (selPowerups) selPowerups.onchange = emitSettings;
+if (selPowerupInterval) selPowerupInterval.onchange = emitSettings;
 selPublic.onchange = emitSettings;
 
 lobbyChatForm.onsubmit = (e) => {
@@ -1338,7 +1413,9 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (isInMatch && !e.repeat) {
-    if (e.code === 'KeyF') {
+    if (e.code === 'KeyE') {
+      send({ type: 'use_powerup' });
+    } else if (e.code === 'KeyF') {
       renderer.toggleFreeCam();
       updateCameraModeButton();
     } else if (e.code === 'KeyC') {

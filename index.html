@@ -242,6 +242,22 @@
               </select>
             </div>
             <div class="setting-row">
+              <label for="sel-powerups">❓ Özel Güçler</label>
+              <select id="sel-powerups" class="select-input">
+                <option value="true" selected>Açık (Ortada Kutu)</option>
+                <option value="false">Kapalı</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label for="sel-powerup-interval">⏱️ Güç Süresi</label>
+              <select id="sel-powerup-interval" class="select-input">
+                <option value="15">15 Saniyede Bir</option>
+                <option value="30" selected>30 Saniyede Bir</option>
+                <option value="60">1 Dakikada Bir</option>
+                <option value="120">2 Dakikada Bir</option>
+              </select>
+            </div>
+            <div class="setting-row">
               <label for="sel-public">Görünürlük</label>
               <select id="sel-public" class="select-input">
                 <option value="true" selected>Herkese Açık</option>
@@ -310,13 +326,16 @@
 
     <!-- Bottom Left Controls Guide -->
     <div id="hud-controls" class="hud-controls">
-      <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint</div>
+      <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint &nbsp;|&nbsp; <kbd>E</kbd> Özel Güç</div>
       <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma</div>
-      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare &nbsp;|&nbsp; <kbd>ENTER</kbd> Chat &nbsp;|&nbsp; <kbd>1-4</kbd> Hızlı &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
+      <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare &nbsp;|&nbsp; <kbd>ENTER</kbd> Chat &nbsp;|&nbsp; <kbd>ESC</kbd> Lobi &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
     </div>
 
-    <!-- Bottom Right Sprint Stamina & Air Dash Status -->
+    <!-- Bottom Right Sprint Stamina, Power-Up & Air Dash Status -->
     <div class="hud-bottom-right">
+      <div id="hud-powerup-box" class="powerup-box hidden">
+        <div id="hud-powerup-text" class="powerup-text">🎁 Özel Güç: 30s</div>
+      </div>
       <div id="hud-airdash-badge" class="airdash-badge">⚡ HAVADA ATILMA: SPACE ×2 + YÖN</div>
       <div class="stamina-box">
         <div class="stamina-label">

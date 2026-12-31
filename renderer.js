@@ -1,5 +1,50 @@
 import * as THREE from 'three';
-import { BALL, COSMETICS, PLAYER, computeArenaConfig } from './constants.js';
+import { BALL, COSMETICS, PLAYER, POWERUPS, computeArenaConfig } from './constants.js';
+
+function createMysteryBoxTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  const bg = ctx.createLinearGradient(0, 0, 256, 256);
+  bg.addColorStop(0, '#ffe14d');
+  bg.addColorStop(0.5, '#ff9d00');
+  bg.addColorStop(1, '#ff5e00');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Glossy metallic frame & corner rivets
+  ctx.strokeStyle = '#fff5b8';
+  ctx.lineWidth = 16;
+  ctx.strokeRect(12, 12, 232, 232);
+  ctx.strokeStyle = '#7c2d12';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(24, 24, 208, 208);
+
+  ctx.fillStyle = '#fff7d6';
+  for (const cx of [38, 218]) {
+    for (const cy of [38, 218]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Big bold Question Mark (?)
+  ctx.font = '900 165px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = '#431407';
+  ctx.strokeText('?', 128, 138);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('?', 128, 134);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function createPitchTexture() {
   const canvas = document.createElement('canvas');
@@ -485,12 +530,46 @@ function createToastMesh(playerData) {
   const nameplate = createNameSprite(playerData.name, playerData.team);
   root.add(nameplate);
 
+  // Magnet Power-Up field ring (cyan)
+  const magnetRing = new THREE.Mesh(
+    new THREE.RingGeometry(POWERUPS.magnet.radius - 0.55, POWERUPS.magnet.radius, 48),
+    new THREE.MeshBasicMaterial({
+      color: POWERUPS.magnet.colorHex,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide
+    })
+  );
+  magnetRing.rotation.x = -Math.PI / 2;
+  magnetRing.position.y = 0.09;
+  magnetRing.visible = false;
+  root.add(magnetRing);
+
+  // Stunned dizzy stars orbiting above head
+  const stunGroup = new THREE.Group();
+  stunGroup.position.y = 3.2;
+  stunGroup.visible = false;
+  const starGeo = new THREE.OctahedronGeometry(0.24, 0);
+  const starMat = new THREE.MeshBasicMaterial({ color: 0xffe600 });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const star = new THREE.Mesh(starGeo, starMat);
+    star.position.set(Math.cos(a) * 0.85, 0, Math.sin(a) * 0.85);
+    stunGroup.add(star);
+  }
+  root.add(stunGroup);
+
   root.userData = {
     bodyPivot,
     leftFoot,
     rightFoot,
     groundRing,
+    groundRingMat: ringMat,
+    teamColor,
     nameplate,
+    magnetRing,
+    stunGroup,
+    currentScale: 1.0,
     cosmeticKey: `${styleId}_${toppingId}_${playerData.team}_${playerData.name}`,
     walkCycle: Math.random() * 10,
     prevGrounded: true,
@@ -607,6 +686,7 @@ export class GameRenderer {
     this.setGraphicsQuality(this.graphicsQuality);
     this.buildCurrentArena();
     this.buildBall();
+    this.buildMysteryBox();
 
     this._onPointerLockChange = () => {
       this.isPointerLocked = document.pointerLockElement === this.canvas;
@@ -1292,6 +1372,36 @@ export class GameRenderer {
     this.scene.add(this.ballShadowRing);
   }
 
+  buildMysteryBox() {
+    this.mysteryBoxGroup = new THREE.Group();
+    this.mysteryBoxGroup.visible = false;
+
+    const boxMat = new THREE.MeshStandardMaterial({
+      map: createMysteryBoxTexture(),
+      emissive: 0xff8c00,
+      emissiveIntensity: 0.32,
+      roughness: 0.25,
+      metalness: 0.2
+    });
+    this.mysteryCube = new THREE.Mesh(new THREE.BoxGeometry(2.35, 2.35, 2.35), boxMat);
+    this.mysteryCube.position.y = 2.35;
+    this.mysteryCube.castShadow = true;
+    this.mysteryBoxGroup.add(this.mysteryCube);
+
+    this.mysteryBeaconMat = new THREE.MeshBasicMaterial({
+      color: 0xffe047,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide
+    });
+    this.mysteryBeacon = new THREE.Mesh(new THREE.RingGeometry(1.75, 2.75, 32), this.mysteryBeaconMat);
+    this.mysteryBeacon.rotation.x = -Math.PI / 2;
+    this.mysteryBeacon.position.y = 0.08;
+    this.mysteryBoxGroup.add(this.mysteryBeacon);
+
+    this.scene.add(this.mysteryBoxGroup);
+  }
+
   buildBoostPads() {
     const baseMat = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.5, metalness: 0.4 });
     const butterMat = new THREE.MeshStandardMaterial({
@@ -1609,6 +1719,7 @@ export class GameRenderer {
 
     // Menu orbit preview showing the entire Turkish Toast Machine Stadium!
     if (!isInMatch || !state) {
+      if (this.mysteryBoxGroup) this.mysteryBoxGroup.visible = false;
       if (this.playerMeshes.size > 0) {
         for (const mesh of this.playerMeshes.values()) {
           this.scene.remove(mesh);
@@ -1633,6 +1744,19 @@ export class GameRenderer {
       }
       this.renderer.render(this.scene, this.camera);
       return;
+    }
+
+    if (this.mysteryBoxGroup) {
+      const boxActive = state.pbox?.a === 1;
+      this.mysteryBoxGroup.visible = boxActive;
+      if (boxActive) {
+        this.mysteryCube.rotation.y += dt * 1.9;
+        this.mysteryCube.rotation.x = Math.sin(nowSec * 2.2) * 0.18;
+        this.mysteryCube.position.y = 2.3 + Math.sin(nowSec * 3.6) * 0.35;
+        const pulse = 1 + Math.sin(nowSec * 6) * 0.14;
+        this.mysteryBeacon.scale.setScalar(pulse);
+        this.mysteryBeaconMat.opacity = 0.55 + Math.sin(nowSec * 6) * 0.25;
+      }
     }
 
     if (state.pads) {
@@ -1688,7 +1812,62 @@ export class GameRenderer {
 
       mesh.position.lerp(this._v1.set(p.x, p.y, p.z), Math.min(1, dt * 24));
       const u = mesh.userData;
-      u.groundRing.position.y = Math.max(0.05, 0.06 - mesh.position.y);
+
+      // Giant Toast smooth scale + Power-Up visual auras & Stun dizzy stars!
+      const targetScale = p.powerupActive === 'giant' ? POWERUPS.giant.scale : 1.0;
+      u.currentScale += (targetScale - u.currentScale) * Math.min(1, dt * 10);
+      mesh.scale.setScalar(u.currentScale);
+
+      u.groundRing.position.y = Math.max(0.05, (0.06 - mesh.position.y) / u.currentScale);
+      if (u.groundRingMat) {
+        if (p.powerupActive === 'magnet') u.groundRingMat.color.setHex(POWERUPS.magnet.colorHex);
+        else if (p.powerupActive === 'giant') u.groundRingMat.color.setHex(POWERUPS.giant.colorHex);
+        else if (p.powerupActive === 'stun_dash') u.groundRingMat.color.setHex(POWERUPS.stun_dash.colorHex);
+        else u.groundRingMat.color.setHex(u.teamColor);
+      }
+
+      if (u.magnetRing) {
+        const isMag = p.powerupActive === 'magnet';
+        u.magnetRing.visible = isMag;
+        if (isMag) {
+          u.magnetRing.scale.setScalar(1 / u.currentScale);
+          u.magnetRing.position.y = Math.max(0.07, (0.09 - mesh.position.y) / u.currentScale);
+          u.magnetRing.rotation.z += dt * 1.4;
+          const distBall = Math.hypot(b.x - mesh.position.x, b.z - mesh.position.z);
+          if (distBall < POWERUPS.magnet.radius && Math.random() < 0.45) {
+            const t = Math.random();
+            this.spawnParticles(
+              b.x + (mesh.position.x - b.x) * t,
+              b.y + (mesh.position.y + 1.5 - b.y) * t,
+              b.z + (mesh.position.z - b.z) * t,
+              POWERUPS.magnet.colorHex,
+              1,
+              3.5,
+              0.24
+            );
+          }
+        }
+      }
+
+      if (p.powerupActive === 'stun_dash' && Math.random() < 0.35) {
+        this.spawnParticles(
+          mesh.position.x + (Math.random() - 0.5) * 2.0,
+          mesh.position.y + 0.6 + Math.random() * 1.8,
+          mesh.position.z + (Math.random() - 0.5) * 2.0,
+          POWERUPS.stun_dash.colorHex,
+          1,
+          5.0,
+          0.2
+        );
+      }
+
+      if (u.stunGroup) {
+        const isStunned = (p.stunTimer || 0) > 0;
+        u.stunGroup.visible = isStunned;
+        if (isStunned) {
+          u.stunGroup.rotation.y += dt * 7.5;
+        }
+      }
 
       if (!u.prevGrounded && p.grounded) {
         u.squash = 0.72;
@@ -1803,7 +1982,11 @@ export class GameRenderer {
           const targetPitch = p.sprinting ? 0.28 : p.sliding ? -0.14 : speed > 1 ? 0.1 : 0;
           u.bodyPivot.rotation.x += (targetPitch - u.bodyPivot.rotation.x) * Math.min(1, dt * 14);
 
-          if (p.grounded && speed > 1.2) {
+          if ((p.stunTimer || 0) > 0) {
+            u.bodyPivot.rotation.z = Math.sin(nowSec * 18) * 0.24;
+            u.leftFoot.position.z *= 0.85;
+            u.rightFoot.position.z *= 0.85;
+          } else if (p.grounded && speed > 1.2) {
             u.walkCycle += dt * (p.sprinting ? 18 : 11);
             u.bodyPivot.rotation.z = p.sliding ? Math.sin(nowSec * 12) * 0.22 : Math.sin(u.walkCycle) * 0.12;
             u.leftFoot.position.z = Math.sin(u.walkCycle) * 0.35;
