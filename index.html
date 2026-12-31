@@ -6,7 +6,7 @@
   <title>TOST GOAL! — Kaşar Topuyla 3D Tost Futbolu</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=Outfit:wght@700;800;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Fredoka:wght@500;600;700&family=Outfit:wght@700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -75,31 +75,16 @@
       </div>
 
       <div class="home-grid">
-        <!-- Left Column: Profile & Cosmetics -->
-        <div class="subcard profile-card">
-          <h3>🍞 Tostunu Hazırla</h3>
-          <label class="field-label" for="input-name">Oyuncu Adı</label>
-          <input id="input-name" class="text-input" type="text" maxlength="18" placeholder="KaşarlıTost" />
-
-          <label class="field-label">Ekmek Kıvamı</label>
-          <div id="bread-picker" class="chip-group"></div>
-
-          <label class="field-label">Malzeme / Aksesuar</label>
-          <div id="topping-picker" class="chip-group"></div>
-
-          <div class="anthem-label-row">
-            <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Herkes duyar!)</span></label>
-            <button id="btn-preview-anthem" class="btn-link" type="button">▶ Dinle</button>
+        <!-- Left Column: Player (+ Gardırop button) + Play -->
+        <div class="home-left-col">
+          <div class="subcard profile-card">
+            <h3>🍞 Oyuncu</h3>
+            <label class="field-label" for="input-name">Oyuncu Adı</label>
+            <input id="input-name" class="text-input" type="text" maxlength="18" placeholder="KaşarlıTost" />
+            <button id="btn-open-wardrobe-home" class="btn btn-wardrobe btn-lg" type="button">🧥 Gardırop (Tost · Ses · Sevinç)</button>
+            <div id="wardrobe-summary-pill" class="wardrobe-summary-pill">Altın Tost · Bol Kaşar · 🦁 Aşkın Olayım · 🐐 SIUUU!</div>
           </div>
-          <div id="goal-anthem-picker" class="chip-group"></div>
 
-          <label class="field-label">🎉 Gol Sevinci</label>
-          <div id="goal-celebration-picker" class="chip-group"></div>
-        </div>
-
-        <!-- Right Column: Top (Play) + Bottom-Right (Top 10 Goal Leaderboard) -->
-        <div class="home-right-col">
-          <!-- Top-Right: Play & Lobbies -->
           <div class="subcard play-card">
             <h3>⚽ Oyna</h3>
             <div class="play-cta-row">
@@ -120,21 +105,21 @@
               <div class="empty-note">Henüz açık lobi yok. İlk lobiyi sen kur!</div>
             </div>
           </div>
+        </div>
 
-          <!-- Bottom-Right: Top 10 Goal Leaderboard -->
-          <div class="subcard leaderboard-card">
-            <div class="lb-header-rich">
-              <div class="lb-title-wrap">
-                <h3>🏆 En Çok Gol Atan Nickler <span class="pill-small">Top 10</span></h3>
-                <button id="btn-refresh-leaderboard" class="btn-link lb-refresh-btn" type="button" title="Sıralamayı yenile">↻ Yenile</button>
-              </div>
-              <div class="lb-notice-box">
-                ℹ️ Şu an hesap açma olmadığı için koyduğunuz özel nickle başka hesap gibi sayılıyor, o yüzden kendi nickinizi kullanarak attığınızda sayılar artacaktır.
-              </div>
+        <!-- Right Column: Dedicated Tall Full-Height Top 10 Leaderboard -->
+        <div class="subcard leaderboard-card lb-full-height">
+          <div class="lb-header-rich">
+            <div class="lb-title-wrap">
+              <h3>🏆 En Çok Gol Atan Nickler <span class="pill-small">Top 10</span></h3>
+              <button id="btn-refresh-leaderboard" class="btn-link lb-refresh-btn" type="button" title="Sıralamayı yenile">↻ Yenile</button>
             </div>
-            <div id="leaderboard-list" class="lb-list">
-              <div class="empty-note">Henüz gol atan yok — ilk gol kralı sen ol! ⚽</div>
+            <div class="lb-notice-box">
+              ℹ️ Şu an hesap açma olmadığı için koyduğunuz özel nickle başka hesap gibi sayılıyor, o yüzden kendi nickinizi kullanarak attığınızda sayılar artacaktır.
             </div>
+          </div>
+          <div id="leaderboard-list" class="lb-list">
+            <div class="empty-note">Henüz gol atan yok — ilk gol kralı sen ol! ⚽</div>
           </div>
         </div>
       </div>
@@ -199,24 +184,6 @@
               <span>🚫 IP Banlı Oyuncular</span>
             </div>
             <div id="banned-list" class="player-list"></div>
-          </div>
-
-          <div id="lobby-customizer" class="subcard lobby-customizer">
-            <h3>🍞 Tostunu Özelleştir</h3>
-            <label class="field-label">Ekmek Kıvamı</label>
-            <div id="lobby-bread-picker" class="chip-group"></div>
-
-            <label class="field-label">Malzeme / Aksesuar</label>
-            <div id="lobby-topping-picker" class="chip-group"></div>
-
-            <div class="anthem-label-row">
-              <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Gol atınca herkes duyar!)</span></label>
-              <button id="btn-lobby-preview-anthem" class="btn-link" type="button">▶ Dinle</button>
-            </div>
-            <div id="lobby-goal-anthem-picker" class="chip-group"></div>
-
-            <label class="field-label">🎉 Gol Sevinci</label>
-            <div id="lobby-goal-celebration-picker" class="chip-group"></div>
           </div>
         </div>
 
@@ -303,11 +270,43 @@
       </div>
 
       <div class="lobby-footer">
+        <button id="btn-open-wardrobe-lobby" class="btn btn-wardrobe btn-lg" type="button">🧥 Gardırop</button>
         <button id="btn-start-match" class="btn btn-primary btn-lg">⚽ MAÇI BAŞLAT</button>
         <button id="btn-resume-match" class="btn btn-primary btn-lg hidden">▶ Maça Dön (ESC)</button>
         <button id="btn-restart-match" class="btn btn-gold btn-sm hidden">🔁 Yeniden Başlat</button>
         <button id="btn-stop-match" class="btn btn-danger btn-sm hidden">⏹️ Maçı Durdur</button>
         <div id="waiting-host-msg" class="waiting-msg hidden">Lobi liderinin maçı başlatması bekleniyor...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SHARED WARDROBE (GARDIROP) MODAL (Home + Lobby!) -->
+  <div id="modal-wardrobe" class="overlay-screen wardrobe-overlay hidden">
+    <div class="panel wardrobe-panel">
+      <div class="wardrobe-top">
+        <h2>🧥 TOST GARDIROBU</h2>
+        <button id="btn-close-wardrobe-x" class="btn btn-danger btn-sm" type="button">✕</button>
+      </div>
+
+      <div class="wardrobe-body">
+        <label class="field-label">🍞 Ekmek Kıvamı</label>
+        <div id="bread-picker" class="chip-group"></div>
+
+        <label class="field-label">🧀 Malzeme / Aksesuar</label>
+        <div id="topping-picker" class="chip-group"></div>
+
+        <div class="anthem-label-row">
+          <label class="field-label" style="margin:0;">🎵 Gol Müziğin <span class="anthem-hint">(Gol atınca herkes duyar!)</span></label>
+          <button id="btn-preview-anthem" class="btn-link" type="button">▶ Dinle</button>
+        </div>
+        <div id="goal-anthem-picker" class="chip-group"></div>
+
+        <label class="field-label">🎉 Gol Sevinci</label>
+        <div id="goal-celebration-picker" class="chip-group"></div>
+      </div>
+
+      <div class="wardrobe-footer">
+        <button id="btn-close-wardrobe" class="btn btn-primary btn-lg" type="button">✓ Kaydet ve Kapat</button>
       </div>
     </div>
   </div>

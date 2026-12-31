@@ -17,6 +17,12 @@ const toppingPicker = document.getElementById('topping-picker');
 const goalAnthemPicker = document.getElementById('goal-anthem-picker');
 const goalCelebrationPicker = document.getElementById('goal-celebration-picker');
 const btnPreviewAnthem = document.getElementById('btn-preview-anthem');
+const modalWardrobe = document.getElementById('modal-wardrobe');
+const btnOpenWardrobeHome = document.getElementById('btn-open-wardrobe-home');
+const btnOpenWardrobeLobby = document.getElementById('btn-open-wardrobe-lobby');
+const btnCloseWardrobe = document.getElementById('btn-close-wardrobe');
+const btnCloseWardrobeX = document.getElementById('btn-close-wardrobe-x');
+const wardrobeSummaryPill = document.getElementById('wardrobe-summary-pill');
 const lobbyBreadPicker = document.getElementById('lobby-bread-picker');
 const lobbyToppingPicker = document.getElementById('lobby-topping-picker');
 const lobbyGoalAnthemPicker = document.getElementById('lobby-goal-anthem-picker');
@@ -265,9 +271,43 @@ function setScreen(which) {
     sound.stopGoalAnthem(0.2);
     renderer.exitPointerLockSafe();
   }
+  if (which === 'game') {
+    closeWardrobe();
+  }
   if (which === 'game' && document.activeElement) {
     document.activeElement.blur();
   }
+}
+
+function openWardrobe() {
+  if (!modalWardrobe) return;
+  modalWardrobe.classList.remove('hidden');
+}
+
+function closeWardrobe() {
+  if (!modalWardrobe || modalWardrobe.classList.contains('hidden')) return;
+  modalWardrobe.classList.add('hidden');
+  sound.stopPreviewAnthem();
+  setPreviewButtonState(false);
+}
+
+function updateWardrobeSummary() {
+  if (!wardrobeSummaryPill) return;
+  const bread = COSMETICS.breadStyles.find((b) => b.id === profile.cosmetic.bread)?.label || 'Altın Tost';
+  const topping = COSMETICS.toppings.find((t) => t.id === profile.cosmetic.topping)?.label || 'Bol Kaşar';
+  const anthem = availableGoalAnthems.find((a) => a.id === profile.goalAnthem)?.name || '🦁 Aşkın Olayım';
+  const celeb = GOAL_CELEBRATIONS.find((c) => c.id === profile.goalCelebration)?.name || '🐐 SIUUU!';
+  wardrobeSummaryPill.textContent = `${bread} · ${topping} · ${anthem} · ${celeb}`;
+}
+
+if (btnOpenWardrobeHome) btnOpenWardrobeHome.onclick = () => { sound.unlock(); openWardrobe(); };
+if (btnOpenWardrobeLobby) btnOpenWardrobeLobby.onclick = () => { sound.unlock(); openWardrobe(); };
+if (btnCloseWardrobe) btnCloseWardrobe.onclick = () => closeWardrobe();
+if (btnCloseWardrobeX) btnCloseWardrobeX.onclick = () => closeWardrobe();
+if (modalWardrobe) {
+  modalWardrobe.addEventListener('click', (e) => {
+    if (e.target === modalWardrobe) closeWardrobe();
+  });
 }
 
 function send(payload) {
@@ -318,6 +358,7 @@ function renderCosmeticPickers() {
       container.appendChild(btn);
     }
   }
+  updateWardrobeSummary();
 }
 renderCosmeticPickers();
 
@@ -344,6 +385,7 @@ function renderGoalAnthemPicker() {
       container.appendChild(btn);
     }
   }
+  updateWardrobeSummary();
 }
 renderGoalAnthemPicker();
 
@@ -365,6 +407,7 @@ function renderGoalCelebrationPicker() {
       container.appendChild(btn);
     }
   }
+  updateWardrobeSummary();
 }
 renderGoalCelebrationPicker();
 
@@ -497,6 +540,13 @@ function renderLobby(lobby) {
   if (btnResumeMatch) btnResumeMatch.classList.toggle('hidden', !matchActive);
   if (btnRestartMatch) btnRestartMatch.classList.toggle('hidden', !matchActive || !isHost);
   if (btnStopMatch) btnStopMatch.classList.toggle('hidden', !matchActive || !isHost);
+
+  document.querySelectorAll('[data-switch-team]').forEach((btn) => {
+    const t = btn.dataset.switchTeam;
+    const locked = matchActive && !isHost && t !== 'spectator';
+    btn.disabled = locked;
+    btn.title = locked ? 'Maç devam ederken takıma sadece lobi lideri alabilir' : '';
+  });
 
   teamBlueList.innerHTML = '';
   teamRedList.innerHTML = '';
@@ -699,6 +749,11 @@ function connectWS() {
 
       case 'error':
         showNotify(msg.message, 3200);
+        break;
+
+      case 'host_notify':
+        showNotify(msg.message, 5200);
+        sound.playBoostPickup();
         break;
 
       case 'lobby_state':
@@ -1089,7 +1144,10 @@ function updateHud(state) {
     hudStaminaNum.textContent = '-';
     hudStaminaFill.style.width = '0%';
     hudAirDashBadge.classList.remove('ready');
-    hudAirDashBadge.textContent = '👀 İZLEYİCİ MODU — ESC ile takıma geç';
+    const isHostNow = currentLobby && currentLobby.hostId === myId;
+    hudAirDashBadge.textContent = isHostNow
+      ? '👀 İZLEYİCİ MODU — ESC ile takımları yönet'
+      : '👀 İZLEYİCİ MODU — Lider takıma atayınca oyuna gireceksin';
   }
 }
 
@@ -1608,6 +1666,12 @@ if (ingameChatForm && ingameChatInput) {
 
 window.addEventListener('keydown', (e) => {
   const isEscKey = e.key === 'Escape' || e.code === 'Escape';
+  if (isEscKey && modalWardrobe && !modalWardrobe.classList.contains('hidden')) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeWardrobe();
+    return;
+  }
   if (isInMatch && isGameChatOpen && isEscKey) {
     e.preventDefault();
     e.stopPropagation();

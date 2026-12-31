@@ -721,6 +721,18 @@ kbd {
 .chat-sender-spec { color: #cbd5e1; }
 .chat-form { display: flex; gap: 6px; }
 
+.subcard h3 .pill-small {
+  background: #1c1000;
+  color: #ffe866;
+  font-weight: 800;
+  padding: 2px 8px;
+}
+
+.chat-form .text-input {
+  min-width: 0;
+  flex: 1;
+}
+
 .lobby-footer {
   margin-top: 16px;
   display: flex;
@@ -1831,4 +1843,1024 @@ kbd {
   border-color: #c026d3;
   background: rgba(112, 26, 117, 0.78);
   color: #f5d0fe;
+}
+
+/* ==========================================================================
+   TOST GOAL! — STYLIZED CARTOON-3D ARCADE STADIUM UI OVERHAUL
+   Bold comic-3D extrusions, tilted arcade ribbons, juicy squishy buttons,
+   pop-art melted-kaşar stickers, skewed broadcast scoreboard & butter gauges!
+   ========================================================================== */
+:root {
+  --font-arcade: "Bungee", "Fredoka", "Outfit", sans-serif;
+  --font-display: "Fredoka", "Outfit", "Segoe UI", sans-serif;
+  --font-ui: "Fredoka", "Outfit", "Segoe UI", system-ui, sans-serif;
+  --ink: #080d1d;
+  --navy-top: #1d2b57;
+  --navy-bot: #0f1630;
+  --gold: #ffd93b;
+  --gold-deep: #ff9900;
+  --gold-base: #8f4700;
+  --green-top: #38f278;
+  --green-bot: #16a34a;
+  --green-base: #0b5d2a;
+}
+
+html, body {
+  font-family: var(--font-ui);
+}
+
+/* Warmer, brighter stadium vignette so the 3D Turkish Toast Machine pops! */
+.overlay-screen {
+  background:
+    radial-gradient(circle at 50% 40%, rgba(255, 200, 60, 0.08) 0%, rgba(12, 18, 40, 0.56) 72%, rgba(6, 10, 24, 0.82) 100%);
+  padding: 16px;
+}
+
+/* Chunky Cartoon-3D Main Panel */
+.panel {
+  background: linear-gradient(180deg, rgba(27, 40, 82, 0.94) 0%, rgba(14, 21, 46, 0.96) 100%);
+  backdrop-filter: blur(12px);
+  border: 3px solid #ffd93b;
+  border-radius: 26px;
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.22),
+    0 9px 0 #070b1a,
+    0 26px 64px rgba(0, 0, 0, 0.68);
+}
+
+.home-panel {
+  max-width: 1150px;
+  padding: 16px 20px 14px;
+}
+
+/* Arcade Diagonal Stripe Header + Floating 3D Extruded Logo */
+.brand-header {
+  position: relative;
+  padding: 10px 16px;
+  margin-bottom: 13px;
+  border-radius: 18px;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 217, 59, 0.08) 0px,
+      rgba(255, 217, 59, 0.08) 12px,
+      transparent 12px,
+      transparent 24px
+    ),
+    linear-gradient(90deg, rgba(13, 21, 48, 0.92), rgba(30, 44, 92, 0.85));
+  border: 2.5px solid rgba(255, 217, 59, 0.45);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 4px 0 rgba(6, 10, 24, 0.85);
+}
+
+@keyframes logoBob {
+  0%, 100% { transform: rotate(-1.5deg) translateY(0px); }
+  50% { transform: rotate(-0.8deg) translateY(-2.5px); }
+}
+
+.brand-header h1 {
+  font-family: var(--font-arcade);
+  font-size: 34px;
+  letter-spacing: 1.5px;
+  color: #ffffff;
+  -webkit-text-stroke: 1.5px #381400;
+  text-shadow:
+    0 4px 0 #4d1c00,
+    0 7px 16px rgba(0, 0, 0, 0.55);
+  animation: logoBob 3.4s ease-in-out infinite;
+}
+
+.brand-header h1 span {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  color: #ffe44d;
+  -webkit-text-stroke: 1.5px #421800;
+  text-shadow: 0 4px 0 #5c2200, 0 0 18px rgba(255, 212, 43, 0.55);
+  filter: none;
+}
+
+.brand-badge {
+  background: linear-gradient(180deg, #ffe566, #ff9d00);
+  color: #2b1200;
+  border: 2px solid #090e1f;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55), 0 3px 0 #7a3900;
+  font-weight: 800;
+  transform: rotate(2deg);
+}
+
+.server-status-pill {
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.28), rgba(21, 128, 61, 0.35));
+  border: 2px solid #4ade80;
+  box-shadow: 0 3px 0 #072915;
+  color: #dcfce7;
+  font-weight: 700;
+}
+
+.subtitle {
+  color: #dbeafe;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+/* Chunky Comic-3D Section Subcards */
+.subcard {
+  position: relative;
+  background: linear-gradient(180deg, rgba(35, 51, 102, 0.72) 0%, rgba(16, 24, 52, 0.88) 100%);
+  border: 2.5px solid #090e1f;
+  border-radius: 18px;
+  padding: 13px 15px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.14),
+    0 5px 0 #070b1a,
+    0 12px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* Tilted Arcade Ribbon Card Headers */
+.subcard h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding: 4px 13px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  color: #241000;
+  background: linear-gradient(180deg, #ffe66d, #ffaa00);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 3px 0 #7c3a00;
+  transform: rotate(-0.8deg);
+}
+
+.play-card h3 {
+  background: linear-gradient(180deg, #5ef991, #19b853);
+  color: #052912;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 3px 0 #0a5425;
+}
+
+.leaderboard-card {
+  border: 2.5px solid #ffd93b;
+  background:
+    linear-gradient(180deg, rgba(255, 210, 48, 0.13) 0%, rgba(16, 23, 50, 0.92) 42%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 240, 150, 0.28),
+    0 5px 0 #5c2e00,
+    0 12px 24px rgba(0, 0, 0, 0.42);
+}
+
+.leaderboard-card h3 {
+  background: linear-gradient(180deg, #fff176, #f59e0b);
+  color: #2b1300;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.65), 0 3px 0 #7a3900;
+}
+
+.leaderboard-card .pill-small {
+  background: #2b1300;
+  color: #ffe66d;
+  font-weight: 800;
+  padding: 1px 7px;
+}
+
+.lb-notice-box {
+  background: linear-gradient(180deg, rgba(255, 217, 59, 0.18), rgba(245, 158, 11, 0.12));
+  border: 2px solid rgba(255, 217, 59, 0.55);
+  box-shadow: 0 3px 0 rgba(70, 32, 0, 0.65);
+  border-radius: 11px;
+  color: #fff3b0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  padding: 6px 9px;
+}
+
+/* Chunky Trophy Podium Leaderboard Rows */
+.lb-row {
+  border: 2px solid var(--ink);
+  border-left-width: 5px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(30, 44, 86, 0.9), rgba(16, 24, 52, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 3px 0 rgba(6, 10, 24, 0.85);
+  padding: 5px 10px;
+}
+
+.lb-rank-1 {
+  border-left-color: #ffd700;
+  border-color: #ffd700;
+  background: linear-gradient(90deg, rgba(255, 215, 0, 0.28), rgba(28, 36, 72, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 3px 0 #704700;
+}
+
+.lb-rank-2 {
+  border-left-color: #e2e8f0;
+  background: linear-gradient(90deg, rgba(226, 232, 240, 0.2), rgba(24, 34, 68, 0.92));
+}
+
+.lb-rank-3 {
+  border-left-color: #f59e0b;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.22), rgba(24, 34, 68, 0.92));
+}
+
+.lb-goals {
+  font-family: var(--font-display);
+  background: linear-gradient(180deg, #ffe566, #ff9900);
+  color: #241000;
+  border: 1.5px solid var(--ink);
+  box-shadow: 0 2px 0 #783800;
+  padding: 2px 9px;
+  font-weight: 800;
+}
+
+/* Juicy 3D Squishy Arcade Buttons + Glossy Shine Sweep */
+.btn {
+  position: relative;
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  transition: transform 0.1s cubic-bezier(0.2, 1.4, 0.4, 1), box-shadow 0.1s, filter 0.15s;
+}
+
+.btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(110deg, transparent 0%, rgba(255, 255, 255, 0.34) 50%, transparent 100%);
+  transition: left 0.42s ease;
+  pointer-events: none;
+}
+
+.btn:hover::after {
+  left: 140%;
+}
+
+.btn-primary {
+  background: linear-gradient(180deg, var(--green-top) 0%, var(--green-bot) 100%);
+  color: #03220f;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 5px 0 var(--green-base), 0 10px 22px rgba(22, 163, 74, 0.38);
+}
+
+.btn-primary:hover {
+  transform: translateY(-2px) scale(1.015);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.55), 0 7px 0 var(--green-base), 0 14px 26px rgba(22, 163, 74, 0.5);
+}
+
+.btn-primary:active {
+  transform: translateY(3px) scale(0.99);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 1px 0 var(--green-base);
+}
+
+.btn-gold {
+  background: linear-gradient(180deg, #ffeb70 0%, #ff9900 100%);
+  color: #261100;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.4);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.55), 0 5px 0 var(--gold-base), 0 10px 22px rgba(255, 170, 0, 0.38);
+}
+
+.btn-gold:hover {
+  transform: translateY(-2px) scale(1.015);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.65), 0 7px 0 var(--gold-base), 0 14px 26px rgba(255, 170, 0, 0.5);
+}
+
+.btn-gold:active {
+  transform: translateY(3px) scale(0.99);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.4), 0 1px 0 var(--gold-base);
+}
+
+.btn-secondary {
+  background: linear-gradient(180deg, #3b4f85 0%, #243259 100%);
+  color: #f8fafc;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.22), 0 4px 0 #101830;
+}
+
+.btn-secondary:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3), 0 5px 0 #101830;
+}
+
+.btn-secondary:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #101830;
+}
+
+.btn-blue {
+  background: linear-gradient(180deg, #4da6ff 0%, #1d6bf2 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.4), 0 4px 0 #0c398f;
+}
+
+.btn-red, .btn-danger {
+  background: linear-gradient(180deg, #ff5e5e 0%, #dc2626 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 4px 0 #7f1212;
+}
+
+/* Pop-Art Sticker Chips */
+.chip {
+  font-family: var(--font-display);
+  border: 2px solid var(--ink);
+  border-radius: 11px;
+  background: linear-gradient(180deg, #2b3c70 0%, #1b274d 100%);
+  color: #e2e8f0;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14), 0 3px 0 #090e1f;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chip:hover {
+  transform: translateY(-2px);
+  background: linear-gradient(180deg, #374c8c 0%, #243363 100%);
+}
+
+.chip.active {
+  background: linear-gradient(180deg, #fff078 0%, #ffa800 100%);
+  border-color: var(--ink);
+  color: #261000;
+  font-weight: 700;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.65),
+    0 3px 0 #823d00,
+    0 0 14px rgba(255, 208, 43, 0.45);
+}
+
+/* Deep Comic-3D Input Wells */
+.text-input, .select-input {
+  background: #0c1329;
+  border: 2.5px solid #2e4073;
+  border-radius: 12px;
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.5);
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
+
+.text-input:focus, .select-input:focus {
+  border-color: #ffd93b;
+  box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.4), 0 0 0 3px rgba(255, 217, 59, 0.25);
+}
+
+.home-controls-bar {
+  background: linear-gradient(180deg, rgba(14, 21, 46, 0.9), rgba(8, 12, 28, 0.95));
+  border: 2px solid rgba(255, 217, 59, 0.3);
+  box-shadow: 0 4px 0 #050814;
+  border-radius: 14px;
+}
+
+kbd {
+  background: linear-gradient(180deg, #3c4f82, #233057);
+  border: 1.5px solid var(--ink);
+  box-shadow: 0 2px 0 #080d1d;
+  color: #fff6cc;
+  font-family: var(--font-display);
+}
+
+/* ---- BROADCAST-ARCADE IN-GAME HUD ---- */
+.scoreboard {
+  top: 12px;
+  transform: translateX(-50%) skewX(-8deg);
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1b2852, #0d142e);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.2), 0 6px 0 var(--ink), 0 14px 30px rgba(0, 0, 0, 0.5);
+}
+
+.score-side, .score-center {
+  position: relative;
+}
+
+.score-blue {
+  background: linear-gradient(180deg, #3ea1ff 0%, #1560e0 100%);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.35);
+}
+
+.score-red {
+  background: linear-gradient(180deg, #ff5959 0%, #cc1f2a 100%);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.35);
+}
+
+.score-side > *, .score-center > * {
+  display: inline-block;
+  transform: skewX(8deg);
+}
+
+.score-num {
+  font-family: var(--font-arcade);
+  font-size: 26px;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+}
+
+.clock {
+  font-family: var(--font-arcade);
+  font-size: 19px;
+  color: #ffe875;
+  text-shadow: 0 2px 0 #080d1d;
+}
+
+.hud-pill, .sound-pill-btn {
+  font-family: var(--font-display);
+  background: linear-gradient(180deg, #27396e 0%, #152042 100%);
+  border: 2.5px solid var(--ink);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.2), 0 4px 0 var(--ink);
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.hud-pill:hover, .sound-pill-btn:hover {
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, #334a8a 0%, #1d2b57 100%);
+}
+
+.hud-pill:active, .sound-pill-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.hud-pill-danger {
+  background: linear-gradient(180deg, #f43f5e, #be123c);
+}
+
+.hud-controls {
+  background: linear-gradient(180deg, rgba(20, 30, 62, 0.84), rgba(10, 15, 34, 0.9));
+  border: 2px solid var(--ink);
+  box-shadow: 0 4px 0 var(--ink);
+  opacity: 0.85;
+}
+
+/* Juicy Animated Butter-Sprint Gauge & Power-Up Sticker */
+@keyframes butterStripeMove {
+  from { background-position: 0 0; }
+  to { background-position: 28px 0; }
+}
+
+.stamina-box {
+  background: linear-gradient(180deg, rgba(25, 37, 74, 0.92), rgba(12, 18, 40, 0.95));
+  border: 2.5px solid var(--ink);
+  border-radius: 15px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 5px 0 var(--ink);
+}
+
+.stamina-track {
+  height: 14px;
+  background: #0a1024;
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+}
+
+.stamina-fill {
+  background-image:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.22) 0px,
+      rgba(255, 255, 255, 0.22) 7px,
+      transparent 7px,
+      transparent 14px
+    ),
+    linear-gradient(90deg, #ff9900, #ffe85e);
+  background-size: 28px 28px, 100% 100%;
+  animation: butterStripeMove 0.7s linear infinite;
+}
+
+.stamina-fill.low {
+  background-image:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.22) 0px,
+      rgba(255, 255, 255, 0.22) 7px,
+      transparent 7px,
+      transparent 14px
+    ),
+    linear-gradient(90deg, #dc2626, #fb923c);
+}
+
+.airdash-badge, .powerup-box {
+  font-family: var(--font-display);
+  border: 2.5px solid var(--ink);
+  border-radius: 13px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.22), 0 4px 0 var(--ink);
+}
+
+/* Massive Comic-Splash Center Banners (GOOOOL! / 3-2-1-BAŞLA!) */
+.banner-title {
+  font-family: var(--font-arcade);
+  font-size: 82px;
+  letter-spacing: 2px;
+  color: #ffe866;
+  -webkit-text-stroke: 3px #3b1400;
+  text-shadow:
+    0 7px 0 #5c2200,
+    0 14px 32px rgba(0, 0, 0, 0.7);
+  transform: rotate(-3deg);
+}
+
+.banner-sub {
+  font-family: var(--font-display);
+  display: inline-block;
+  margin-top: 10px;
+  padding: 5px 18px;
+  border-radius: 999px;
+  background: rgba(10, 15, 34, 0.88);
+  border: 2.5px solid #ffd93b;
+  box-shadow: 0 4px 0 var(--ink);
+  font-size: 19px;
+}
+
+/* Stylized Tab Scoreboard & Match-End MVP Card */
+.tab-scoreboard {
+  background: linear-gradient(180deg, rgba(24, 36, 74, 0.96), rgba(11, 17, 38, 0.97));
+  border: 3px solid #ffd93b;
+  border-radius: 20px;
+  box-shadow: 0 8px 0 var(--ink), 0 24px 60px rgba(0, 0, 0, 0.72);
+}
+
+.end-mvp-card {
+  border: 2.5px solid #ffd93b;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3), 0 5px 0 #6e3800;
+}
+
+.toast-notify {
+  font-family: var(--font-display);
+  background: linear-gradient(180deg, #243569, #131d3d);
+  border: 2.5px solid #ffd93b;
+  box-shadow: 0 5px 0 var(--ink), 0 14px 32px rgba(0, 0, 0, 0.55);
+}
+
+/* ---- V15: WARDROBE MODAL, DEDICATED 10-ROW LEADERBOARD & ULTRA-STYLIZED BUTTONS ---- */
+.home-panel {
+  max-width: 1180px;
+  padding: 15px 18px 12px;
+}
+
+.home-grid {
+  grid-template-columns: 0.92fr 1.15fr;
+  gap: 15px;
+  align-items: stretch;
+}
+
+.home-left-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.play-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.play-card .lobbies-list {
+  flex: 1;
+  max-height: 120px;
+}
+
+/* Dedicated Full-Height Right-Side Top 10 Leaderboard (All 10 Rows Visible!) */
+.leaderboard-card.lb-full-height {
+  display: flex;
+  flex-direction: column;
+  min-height: 468px;
+}
+
+.leaderboard-card.lb-full-height .lb-list {
+  flex: 1;
+  max-height: none;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.leaderboard-card.lb-full-height .lb-row {
+  padding: 6px 11px;
+  font-size: 13.5px;
+}
+
+/* Ultra-Stylized Glossy Arcade Buttons (Top Specular Pill + Deep 3D Extrusion) */
+.btn {
+  border-width: 3px;
+  border-radius: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.55px;
+}
+
+.btn::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 8px;
+  right: 8px;
+  height: 36%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.btn-primary {
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 6px 0 var(--green-base), 0 12px 24px rgba(22, 163, 74, 0.42);
+}
+
+.btn-primary:hover {
+  transform: translateY(-3px) scale(1.02);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.55), 0 8px 0 var(--green-base), 0 16px 28px rgba(22, 163, 74, 0.55);
+}
+
+.btn-primary:active {
+  transform: translateY(4px) scale(0.985);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 1px 0 var(--green-base);
+}
+
+.btn-gold {
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.55), 0 6px 0 var(--gold-base), 0 12px 24px rgba(255, 170, 0, 0.42);
+}
+
+.btn-gold:hover {
+  transform: translateY(-3px) scale(1.02);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.65), 0 8px 0 var(--gold-base), 0 16px 28px rgba(255, 170, 0, 0.55);
+}
+
+.btn-gold:active {
+  transform: translateY(4px) scale(0.985);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.4), 0 1px 0 var(--gold-base);
+}
+
+/* Royal Purple-Magenta Stylized Wardrobe (Gardırop) Button */
+.btn-wardrobe {
+  background: linear-gradient(180deg, #d896ff 0%, #9333ea 58%, #7e22ce 100%);
+  color: #ffffff;
+  text-shadow: 0 2px 0 rgba(45, 10, 82, 0.75);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.45),
+    0 6px 0 #4c1d95,
+    0 12px 24px rgba(147, 51, 234, 0.45);
+}
+
+.btn-wardrobe:hover {
+  transform: translateY(-3px) scale(1.02);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.55),
+    0 8px 0 #4c1d95,
+    0 16px 28px rgba(168, 85, 247, 0.58);
+}
+
+.btn-wardrobe:active {
+  transform: translateY(4px) scale(0.985);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 1px 0 #4c1d95;
+}
+
+.profile-card .btn-wardrobe {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.wardrobe-summary-pill {
+  margin-top: 9px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(8, 13, 29, 0.72);
+  border: 2px solid rgba(216, 150, 255, 0.35);
+  color: #e9d5ff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Shared Wardrobe Modal */
+.wardrobe-overlay {
+  z-index: 42;
+  background: radial-gradient(circle at center, rgba(16, 22, 48, 0.65), rgba(5, 8, 20, 0.88));
+}
+
+.wardrobe-panel {
+  max-width: 720px;
+  width: min(720px, 94vw);
+  padding: 20px 24px;
+  border: 3px solid #d896ff;
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.24),
+    0 9px 0 #3b0764,
+    0 28px 64px rgba(0, 0, 0, 0.72);
+  animation: popIn 0.2s cubic-bezier(0.2, 1.35, 0.4, 1);
+}
+
+.wardrobe-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.12);
+}
+
+.wardrobe-top h2 {
+  font-family: var(--font-arcade);
+  font-size: 24px;
+  color: #ffe866;
+  -webkit-text-stroke: 1px #3b1400;
+  text-shadow: 0 3px 0 #4d1c00;
+}
+
+.wardrobe-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wardrobe-footer {
+  margin-top: 16px;
+  display: flex;
+  justify-content: center;
+}
+
+.wardrobe-footer .btn {
+  min-width: 240px;
+}
+
+.subcard h3 .pill-small {
+  background: #1c1000;
+  color: #ffe866;
+  font-weight: 800;
+  padding: 2px 8px;
+}
+
+.chat-form .text-input {
+  min-width: 0;
+  flex: 1;
+}
+
+.lobby-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+@media (max-width: 980px) {
+  .home-grid { grid-template-columns: 1fr; }
+  .leaderboard-card.lb-full-height { min-height: 300px; }
+}
+
+/* ==========================================================================
+   V16: CALMER, REFINED, EYE-FRIENDLY STYLIZED COLOR PALETTE
+   Keeps all chunky 3D arcade shapes, Wardrobe modal, 10-row Leaderboard,
+   glossy buttons & broadcast HUD while toning down harsh neon glare!
+   ========================================================================== */
+:root {
+  --ink: #0b101d;
+  --gold: #e6bd63;
+  --gold-deep: #c48c2e;
+  --gold-base: #704b12;
+  --green-top: #45b879;
+  --green-bot: #2b8a58;
+  --green-base: #164f31;
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(28, 36, 56, 0.94) 0%, rgba(18, 24, 40, 0.96) 100%);
+  border: 2.5px solid rgba(230, 189, 99, 0.58);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.14),
+    0 8px 0 #0a0e1a,
+    0 24px 56px rgba(0, 0, 0, 0.58);
+}
+
+.brand-header {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(230, 189, 99, 0.045) 0px,
+      rgba(230, 189, 99, 0.045) 12px,
+      transparent 12px,
+      transparent 24px
+    ),
+    linear-gradient(90deg, rgba(19, 26, 44, 0.92), rgba(32, 42, 68, 0.86));
+  border: 2px solid rgba(230, 189, 99, 0.34);
+}
+
+.brand-header h1 {
+  color: #f4f6fb;
+  -webkit-text-stroke: 1.5px #22160a;
+  text-shadow: 0 4px 0 #1f1409, 0 8px 16px rgba(0, 0, 0, 0.45);
+}
+
+.brand-header h1 span {
+  color: #ecc266;
+  -webkit-text-stroke: 1.5px #382208;
+  text-shadow: 0 4px 0 #4a2d0a, 0 0 12px rgba(236, 194, 102, 0.28);
+}
+
+.brand-badge {
+  background: linear-gradient(180deg, #e8c16b, #c48e35);
+  color: #211505;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.4), 0 3px 0 #664410;
+}
+
+.server-status-pill {
+  background: rgba(61, 168, 108, 0.2);
+  border: 1.5px solid rgba(110, 214, 154, 0.6);
+  box-shadow: 0 2px 0 #0d2b1b;
+  color: #d1fae5;
+}
+
+.subtitle {
+  color: #cbd5e1;
+}
+
+.subcard {
+  background: linear-gradient(180deg, rgba(37, 48, 76, 0.78) 0%, rgba(22, 29, 48, 0.9) 100%);
+  border: 2px solid rgba(11, 16, 29, 0.92);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.1), 0 5px 0 #0a0e1a;
+}
+
+.subcard h3 {
+  background: linear-gradient(180deg, #dfba6b, #bd8b39);
+  color: #211505;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.38), 0 3px 0 #634210;
+}
+
+.play-card h3 {
+  background: linear-gradient(180deg, #52b882, #328c5d);
+  color: #072113;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35), 0 3px 0 #154a2e;
+}
+
+.leaderboard-card {
+  border: 2px solid rgba(230, 189, 99, 0.52);
+  background: linear-gradient(180deg, rgba(230, 189, 99, 0.08) 0%, rgba(20, 27, 46, 0.92) 38%);
+  box-shadow: inset 0 2px 0 rgba(255, 236, 179, 0.16), 0 5px 0 #3d2a0d;
+}
+
+.leaderboard-card h3 {
+  background: linear-gradient(180deg, #e5be69, #c28e35);
+  color: #211505;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.42), 0 3px 0 #634210;
+}
+
+.lb-notice-box {
+  background: rgba(230, 189, 99, 0.1);
+  border: 1.5px solid rgba(230, 189, 99, 0.38);
+  box-shadow: 0 2px 0 rgba(20, 15, 6, 0.5);
+  color: #f3dfa6;
+}
+
+.lb-row {
+  background: linear-gradient(180deg, rgba(35, 46, 74, 0.88), rgba(22, 29, 49, 0.92));
+}
+
+.lb-rank-1 {
+  border-color: rgba(230, 189, 99, 0.72);
+  border-left-color: #e6bd63;
+  background: linear-gradient(90deg, rgba(230, 189, 99, 0.2), rgba(28, 36, 58, 0.92));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 3px 0 #4d350f;
+}
+
+.lb-rank-2 {
+  border-left-color: #cbd5e1;
+  background: linear-gradient(90deg, rgba(203, 213, 225, 0.15), rgba(28, 36, 58, 0.92));
+}
+
+.lb-rank-3 {
+  border-left-color: #c98a4b;
+  background: linear-gradient(90deg, rgba(201, 138, 75, 0.17), rgba(28, 36, 58, 0.92));
+}
+
+.lb-goals {
+  background: linear-gradient(180deg, #e5be69, #c48c32);
+  color: #211505;
+  box-shadow: 0 2px 0 #5e3e0f;
+}
+
+/* Calmer, Tasteful Stylized Arcade Buttons */
+.btn-primary {
+  background: linear-gradient(180deg, #43b576 0%, #2a8754 100%);
+  color: #f6fffa;
+  text-shadow: 0 1.5px 0 rgba(10, 45, 26, 0.65);
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.3), 0 5px 0 #164f30, 0 10px 20px rgba(22, 110, 62, 0.3);
+}
+
+.btn-primary:hover {
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.4), 0 7px 0 #164f30, 0 12px 24px rgba(22, 110, 62, 0.38);
+}
+
+.btn-gold {
+  background: linear-gradient(180deg, #e8be65 0%, #c68c2e 100%);
+  color: #211405;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.42), 0 5px 0 #6e4810, 0 10px 20px rgba(180, 125, 35, 0.28);
+}
+
+.btn-gold:hover {
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.5), 0 7px 0 #6e4810, 0 12px 24px rgba(180, 125, 35, 0.36);
+}
+
+.btn-wardrobe {
+  background: linear-gradient(180deg, #7f6bc7 0%, #5c49a3 60%, #4d3b8f 100%);
+  color: #f7f5ff;
+  text-shadow: 0 1.5px 0 rgba(28, 18, 66, 0.7);
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.32), 0 5px 0 #2f225c, 0 10px 20px rgba(92, 73, 163, 0.32);
+}
+
+.btn-wardrobe:hover {
+  box-shadow: inset 0 2.5px 0 rgba(255, 255, 255, 0.4), 0 7px 0 #2f225c, 0 12px 24px rgba(92, 73, 163, 0.42);
+}
+
+.btn-secondary {
+  background: linear-gradient(180deg, #3c4b6e 0%, #293552 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 4px 0 #141b2e;
+}
+
+.btn-blue {
+  background: linear-gradient(180deg, #4384d1 0%, #2961a8 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.28), 0 4px 0 #163a6b;
+}
+
+.btn-red, .btn-danger {
+  background: linear-gradient(180deg, #d65454 0%, #a83232 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.26), 0 4px 0 #631919;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none !important;
+  filter: grayscale(0.35);
+}
+
+.wardrobe-summary-pill {
+  border-color: rgba(165, 148, 224, 0.36);
+  color: #ddd6fe;
+}
+
+.wardrobe-panel {
+  border: 2.5px solid rgba(165, 148, 224, 0.65);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 8px 0 #1f173d, 0 24px 56px rgba(0, 0, 0, 0.68);
+}
+
+.wardrobe-top h2 {
+  color: #ecc266;
+  -webkit-text-stroke: 1px #2e1b06;
+  text-shadow: 0 3px 0 #3d2408;
+}
+
+/* Softer Sticker Chips */
+.chip {
+  background: linear-gradient(180deg, #2d3b5c 0%, #202b47 100%);
+  color: #e2e8f0;
+}
+
+.chip:hover {
+  background: linear-gradient(180deg, #394a73 0%, #293659 100%);
+}
+
+.chip.active {
+  background: linear-gradient(180deg, #e8be65 0%, #c79033 100%);
+  color: #211405;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.48), 0 3px 0 #694410, 0 0 10px rgba(232, 190, 101, 0.28);
+}
+
+/* Calmer Broadcast-Arcade HUD */
+.score-blue {
+  background: linear-gradient(180deg, #3d80cf 0%, #245ba3 100%);
+}
+
+.score-red {
+  background: linear-gradient(180deg, #cf4e4e 0%, #9e2d2d 100%);
+}
+
+.clock {
+  color: #f0cb78;
+}
+
+.stamina-fill {
+  background-image:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.18) 0px,
+      rgba(255, 255, 255, 0.18) 7px,
+      transparent 7px,
+      transparent 14px
+    ),
+    linear-gradient(90deg, #cf8f2b, #ebcb6c);
+}
+
+.banner-title {
+  color: #f0ca72;
+  -webkit-text-stroke: 2.5px #331c06;
+  text-shadow: 0 6px 0 #47280a, 0 12px 26px rgba(0, 0, 0, 0.6);
+}
+
+.banner-sub {
+  border-color: rgba(230, 189, 99, 0.72);
+}
+
+.tab-scoreboard, .toast-notify {
+  border-color: rgba(230, 189, 99, 0.65);
 }

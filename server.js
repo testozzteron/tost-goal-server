@@ -2737,10 +2737,24 @@ wss.on('connection', (ws, req) => {
         client.cosmetic = sanitizeCosmetic(msg.cosmetic);
         if (msg.goalAnthem) client.goalAnthem = sanitizeGoalAnthem(msg.goalAnthem);
         if (msg.goalCelebration) client.goalCelebration = sanitizeGoalCelebration(msg.goalCelebration);
-        room.addClient(client);
-        room.addSystemChat(`${client.name} lobiye katıldı!`);
-        if (room.phase !== 'lobby' && room.phase !== 'match_end') {
+        room.addClient(client, 'spectator');
+        const isLiveMatch = room.phase !== 'lobby' && room.phase !== 'match_end';
+        room.addSystemChat(`${client.name} odaya katıldı (İzleyici)!`);
+        const host = room.clients.get(room.hostId);
+        if (host && host.id !== client.id) {
+          sendJson(host.ws, {
+            type: 'host_notify',
+            message: isLiveMatch
+              ? `👀 ${client.name} odaya katıldı (İzleyici)! ESC ile takıma atayabilirsin.`
+              : `👀 ${client.name} odaya katıldı (İzleyici)!`
+          });
+        }
+        if (isLiveMatch) {
           sendJson(ws, { type: 'match_started' });
+          sendJson(ws, {
+            type: 'host_notify',
+            message: '👀 Maç devam ediyor — İzleyici olarak katıldın. Lobi lideri seni takıma atayınca oyuna gireceksin!'
+          });
         }
         break;
       }
@@ -2757,6 +2771,10 @@ wss.on('connection', (ws, req) => {
         client.lastLobbyActionAt = now;
         const room = rooms.get(client.roomCode);
         if (!room || room.phase === 'match_end') return;
+        if (room.phase !== 'lobby' && client.id !== room.hostId && msg.team !== 'spectator') {
+          sendJson(ws, { type: 'error', message: 'Maç devam ederken takıma sadece lobi lideri alabilir! 👀' });
+          return;
+        }
         room.setPlayerTeam(client, msg.team);
         break;
       }
