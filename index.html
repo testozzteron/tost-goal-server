@@ -326,8 +326,8 @@
 
     <!-- Bottom Left Controls Guide -->
     <div id="hud-controls" class="hud-controls">
-      <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint &nbsp;|&nbsp; <kbd>E</kbd> Özel Güç</div>
-      <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma</div>
+      <div><kbd>WASD</kbd> Hareket &nbsp;|&nbsp; <kbd>SHIFT</kbd> Sprint &nbsp;|&nbsp; <kbd>E</kbd> Özel Güç &nbsp;|&nbsp; <kbd>Q</kbd> 👊 Yumruk</div>
+      <div><kbd>SPACE</kbd> Zıpla &nbsp;|&nbsp; <kbd>Havada SPACE + YÖN</kbd> Atılma &nbsp;|&nbsp; <kbd>TAB</kbd> Skor Tablosu</div>
       <div><kbd>C</kbd> Top &nbsp;|&nbsp; <kbd>V</kbd> Saha &nbsp;|&nbsp; <kbd>F</kbd> Fare &nbsp;|&nbsp; <kbd>ENTER</kbd> Chat &nbsp;|&nbsp; <kbd>ESC</kbd> Lobi &nbsp;|&nbsp; <kbd>H</kbd> Gizle</div>
     </div>
 
@@ -354,11 +354,34 @@
       <div id="banner-sub" class="banner-sub"></div>
     </div>
 
+    <!-- Live Tab Scoreboard Overlay (Hold TAB) -->
+    <div id="hud-tab-scoreboard" class="tab-scoreboard hidden">
+      <div class="tab-sb-header">
+        <span class="tab-sb-team blue">🔵 MAVİ <strong id="tab-sb-score-blue">0</strong></span>
+        <span class="tab-sb-title">📊 CANLI İSTATİSTİKLER</span>
+        <span class="tab-sb-team red"><strong id="tab-sb-score-red">0</strong> KIRMIZI 🔴</span>
+      </div>
+      <table class="stats-table">
+        <thead>
+          <tr>
+            <th>Oyuncu</th>
+            <th>⚽ Gol</th>
+            <th>🎯 Asist</th>
+            <th>👟 Şut</th>
+            <th>🥅 İsabet</th>
+            <th>⚡ Stun</th>
+            <th>⭐ Puan</th>
+          </tr>
+        </thead>
+        <tbody id="tab-sb-body"></tbody>
+      </table>
+    </div>
+
     <!-- Stylized Goal Replay Cinema Overlay -->
     <div id="replay-overlay" class="replay-overlay hidden">
       <div class="letterbox-bar letterbox-top">
         <div class="replay-broadcast-left">
-          <span class="replay-live-pill"><span class="rec-dot"></span> GOL TEKRARI</span>
+          <span id="replay-live-pill" class="replay-live-pill"><span class="rec-dot"></span> GOL TEKRARI</span>
           <span id="replay-slowmo-pill" class="replay-slowmo-pill hidden">⏱️ AĞIR ÇEKİM</span>
         </div>
         <div id="replay-scorer-pill" class="replay-scorer-pill">⚽ Gol</div>
@@ -380,6 +403,11 @@
       <div id="end-trophy" class="end-trophy">🏆</div>
       <h2 id="end-title">MAVİ TAKIM KAZANDI!</h2>
       <div id="end-scoreline" class="end-scoreline">3 - 1</div>
+      <div id="end-mvp-card" class="end-mvp-card hidden"></div>
+      <div id="end-best-moment-bar" class="end-best-moment-bar hidden">
+        <span id="end-best-moment-text">🏆 Maçın En İyi Anı</span>
+        <button id="btn-watch-best-moment" class="btn btn-gold btn-sm">🎬 En İyi Anı İzle</button>
+      </div>
       <div id="end-stats-list" class="end-stats-list"></div>
       <div class="end-actions">
         <button id="btn-rematch" class="btn btn-primary btn-lg">🔁 Tekrar Oyna</button>

@@ -213,11 +213,34 @@ export const POWERUPS = {
     stunDuration: 3.5,
     color: '#ffe600',
     colorHex: 0xffe600
+  },
+  flame_shot: {
+    id: 'flame_shot',
+    name: '🌶️ Alevli Sucuk Şutu',
+    short: 'SUCUK ŞUTU',
+    desc: 'Sonraki vuruşta top alev alıp 2x roket hızla uçar!',
+    duration: 10.0,
+    kickMult: 1.95,
+    maxBallSpeed: 88,
+    color: '#ff3d00',
+    colorHex: 0xff3d00
+  },
+  shrink_curse: {
+    id: 'shrink_curse',
+    name: '🤏 Kırıntı Laneti',
+    short: 'KIRINTI LANETİ',
+    desc: 'En yakın rakibi 6 sn minicik kırıntı tost yapar!',
+    duration: 6.0,
+    scale: 0.52,
+    kickMult: 0.68,
+    color: '#c026d3',
+    colorHex: 0xc026d3
   }
 };
 
-export const POWERUP_IDS = ['magnet', 'giant', 'stun_dash'];
+export const POWERUP_IDS = ['magnet', 'giant', 'stun_dash', 'flame_shot', 'shrink_curse'];
 export const POWERUP_BOX = { radius: 2.15, x: 0, z: 0 };
+export const EMOTE_SLOTS = { 1: '👊', 2: '🔥', 3: '😂', 4: '👏', fist: '👊' };
 
 export const GOAL_ANTHEMS = [
   { id: 'demba_ba', name: '🦅 Demba Ba', url: './demba_ba.mp3' },

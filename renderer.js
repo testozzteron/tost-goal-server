@@ -328,6 +328,48 @@ function getBreadTexture(styleId) {
   return tex;
 }
 
+const emoteTextureCache = new Map();
+function getEmoteTexture(emoji) {
+  if (emoteTextureCache.has(emoji)) return emoteTextureCache.get(emoji);
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+
+  // Speech-bubble circle with tail
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = 'rgba(18, 22, 34, 0.92)';
+  ctx.beginPath();
+  ctx.arc(96, 86, 68, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(78, 146);
+  ctx.lineTo(96, 178);
+  ctx.lineTo(114, 146);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = '#ffd02b';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(96, 86, 68, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.font = '82px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(emoji, 96, 92);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  emoteTextureCache.set(emoji, tex);
+  return tex;
+}
+
 function createNameSprite(name, team) {
   const canvas = document.createElement('canvas');
   canvas.width = 320;
@@ -559,6 +601,20 @@ function createToastMesh(playerData) {
   }
   root.add(stunGroup);
 
+  // 3D Floating Emote Bubble (Q Fist / 1-4 Quick Chats)
+  const emoteMat = new THREE.SpriteMaterial({
+    map: getEmoteTexture('👊'),
+    transparent: true,
+    opacity: 1,
+    depthTest: false
+  });
+  const emoteSprite = new THREE.Sprite(emoteMat);
+  emoteSprite.position.set(0, 4.75, 0);
+  emoteSprite.scale.set(2.3, 2.3, 1);
+  emoteSprite.renderOrder = 15;
+  emoteSprite.visible = false;
+  root.add(emoteSprite);
+
   root.userData = {
     bodyPivot,
     leftFoot,
@@ -569,6 +625,9 @@ function createToastMesh(playerData) {
     nameplate,
     magnetRing,
     stunGroup,
+    emoteSprite,
+    emoteTimer: 0,
+    emoteMaxTime: 2.2,
     currentScale: 1.0,
     cosmeticKey: `${styleId}_${toppingId}_${playerData.team}_${playerData.name}`,
     walkCycle: Math.random() * 10,
@@ -1485,6 +1544,18 @@ export class GameRenderer {
     this.goalFlashTimer = 1.6;
   }
 
+  triggerPlayerEmote(playerId, emoji = '👊') {
+    const mesh = this.playerMeshes.get(playerId);
+    if (!mesh || !mesh.userData?.emoteSprite) return;
+    const u = mesh.userData;
+    u.emoteSprite.material.map = getEmoteTexture(emoji);
+    u.emoteSprite.material.needsUpdate = true;
+    u.emoteSprite.material.opacity = 1;
+    u.emoteSprite.visible = true;
+    u.emoteTimer = u.emoteMaxTime || 2.2;
+    this.spawnParticles(mesh.position.x, mesh.position.y + 3.4 * u.currentScale, mesh.position.z, 0xffd02b, 7, 6.5, 0.22);
+  }
+
   requestPointerLockSafe() {
     try {
       const p = this.canvas.requestPointerLock?.();
@@ -1782,7 +1853,18 @@ export class GameRenderer {
     const heightScale = Math.max(0.45, 1.15 - (this.ballMesh.position.y - BALL.radius) * 0.035);
     this.ballShadowRing.scale.setScalar(heightScale);
 
-    if (Math.hypot(b.vx, b.vy, b.vz) > 24 && Math.random() < 0.65) {
+    if (b.fire) {
+      const fColors = [0xff3d00, 0xff9100, 0xffe600];
+      this.spawnParticles(
+        this.ballMesh.position.x + (Math.random() - 0.5) * 1.1,
+        this.ballMesh.position.y + (Math.random() - 0.5) * 1.1,
+        this.ballMesh.position.z + (Math.random() - 0.5) * 1.1,
+        fColors[Math.floor(Math.random() * fColors.length)],
+        3,
+        5.5,
+        0.48
+      );
+    } else if (Math.hypot(b.vx, b.vy, b.vz) > 24 && Math.random() < 0.65) {
       this.spawnParticles(
         this.ballMesh.position.x,
         this.ballMesh.position.y,
@@ -1813,8 +1895,13 @@ export class GameRenderer {
       mesh.position.lerp(this._v1.set(p.x, p.y, p.z), Math.min(1, dt * 24));
       const u = mesh.userData;
 
-      // Giant Toast smooth scale + Power-Up visual auras & Stun dizzy stars!
-      const targetScale = p.powerupActive === 'giant' ? POWERUPS.giant.scale : 1.0;
+      // Giant Toast / Shrink Curse smooth scale + Power-Up visual auras & Stun dizzy stars!
+      const targetScale =
+        p.powerupActive === 'giant'
+          ? POWERUPS.giant.scale
+          : (p.shrinkTimer || 0) > 0
+            ? POWERUPS.shrink_curse.scale
+            : 1.0;
       u.currentScale += (targetScale - u.currentScale) * Math.min(1, dt * 10);
       mesh.scale.setScalar(u.currentScale);
 
@@ -1823,6 +1910,8 @@ export class GameRenderer {
         if (p.powerupActive === 'magnet') u.groundRingMat.color.setHex(POWERUPS.magnet.colorHex);
         else if (p.powerupActive === 'giant') u.groundRingMat.color.setHex(POWERUPS.giant.colorHex);
         else if (p.powerupActive === 'stun_dash') u.groundRingMat.color.setHex(POWERUPS.stun_dash.colorHex);
+        else if (p.powerupActive === 'flame_shot') u.groundRingMat.color.setHex(POWERUPS.flame_shot.colorHex);
+        else if ((p.shrinkTimer || 0) > 0) u.groundRingMat.color.setHex(POWERUPS.shrink_curse.colorHex);
         else u.groundRingMat.color.setHex(u.teamColor);
       }
 
@@ -1859,6 +1948,61 @@ export class GameRenderer {
           5.0,
           0.2
         );
+      }
+
+      if (p.powerupActive === 'flame_shot' && Math.random() < 0.55) {
+        this.spawnParticles(
+          mesh.position.x + (Math.random() - 0.5) * 1.8,
+          mesh.position.y + 0.7 + Math.random() * 1.6,
+          mesh.position.z + (Math.random() - 0.5) * 1.8,
+          Math.random() < 0.5 ? 0xff3d00 : 0xffb703,
+          1,
+          5.2,
+          0.28
+        );
+      }
+
+      if ((p.shrinkTimer || 0) > 0 && Math.random() < 0.35) {
+        this.spawnParticles(
+          mesh.position.x + (Math.random() - 0.5) * 1.4,
+          mesh.position.y + 0.5 + Math.random() * 1.1,
+          mesh.position.z + (Math.random() - 0.5) * 1.4,
+          POWERUPS.shrink_curse.colorHex,
+          1,
+          3.8,
+          0.2
+        );
+      }
+
+      // ON FIRE! Goal streak flames rising from the toast
+      if (p.onFire && Math.random() < 0.68) {
+        const flameColors = [0xff4500, 0xff9500, 0xffe600];
+        this.spawnParticles(
+          mesh.position.x + (Math.random() - 0.5) * 1.5 * u.currentScale,
+          mesh.position.y + (1.35 + Math.random() * 0.9) * u.currentScale,
+          mesh.position.z + (Math.random() - 0.5) * 1.5 * u.currentScale,
+          flameColors[Math.floor(Math.random() * flameColors.length)],
+          1,
+          6.2,
+          0.32
+        );
+      }
+
+      // 3D Emote Bubble pop-in & fade-out animation
+      if (u.emoteSprite) {
+        if (u.emoteTimer > 0) {
+          u.emoteTimer = Math.max(0, u.emoteTimer - dt);
+          const elapsed = (u.emoteMaxTime || 2.2) - u.emoteTimer;
+          const popScale = elapsed < 0.22
+            ? 0.4 + Math.sin((elapsed / 0.22) * (Math.PI * 0.65)) * 0.72
+            : 1.0 + Math.sin(elapsed * 6) * 0.05;
+          const invS = 1 / Math.max(0.45, u.currentScale);
+          const finalS = 2.25 * popScale * invS;
+          u.emoteSprite.scale.set(finalS, finalS, 1);
+          u.emoteSprite.position.y = 4.65 + Math.sin(elapsed * 5) * 0.16;
+          u.emoteSprite.material.opacity = u.emoteTimer < 0.4 ? u.emoteTimer / 0.4 : 1;
+          if (u.emoteTimer <= 0) u.emoteSprite.visible = false;
+        }
       }
 
       if (u.stunGroup) {
@@ -2023,7 +2167,7 @@ export class GameRenderer {
     if (state.phase === 'goal_celebration' && state.celebration?.scorerId) {
       this.lastReplayCut = -1;
       this.updateCelebrationCamera(dt, state);
-    } else if (state.phase === 'goal_replay' && state.replay) {
+    } else if ((state.phase === 'goal_replay' || state.phase === 'best_moment') && state.replay) {
       this.updateReplayCamera(dt, state);
     } else if (this.cameraMode === 'free') {
       this.lastReplayCut = -1;

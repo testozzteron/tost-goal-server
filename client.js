@@ -76,12 +76,18 @@ const bannerTitle = document.getElementById('banner-title');
 const bannerSub = document.getElementById('banner-sub');
 
 const replayOverlay = document.getElementById('replay-overlay');
+const replayLivePill = document.getElementById('replay-live-pill');
 const replaySlowmoPill = document.getElementById('replay-slowmo-pill');
 const replayScorerPill = document.getElementById('replay-scorer-pill');
 const replaySkipBar = document.getElementById('replay-skip-bar');
 const replaySkipLabel = document.getElementById('replay-skip-label');
 const replaySkipCount = document.getElementById('replay-skip-count');
 const replaySkipPips = document.getElementById('replay-skip-pips');
+
+const hudTabScoreboard = document.getElementById('hud-tab-scoreboard');
+const tabSbBody = document.getElementById('tab-sb-body');
+const tabSbScoreBlue = document.getElementById('tab-sb-score-blue');
+const tabSbScoreRed = document.getElementById('tab-sb-score-red');
 
 const soundWidget = document.getElementById('sound-widget');
 const btnSoundToggle = document.getElementById('btn-sound-toggle');
@@ -94,6 +100,10 @@ const lblSfxVol = document.getElementById('lbl-sfx-vol');
 const endTrophy = document.getElementById('end-trophy');
 const endTitle = document.getElementById('end-title');
 const endScoreline = document.getElementById('end-scoreline');
+const endMvpCard = document.getElementById('end-mvp-card');
+const endBestMomentBar = document.getElementById('end-best-moment-bar');
+const endBestMomentText = document.getElementById('end-best-moment-text');
+const btnWatchBestMoment = document.getElementById('btn-watch-best-moment');
 const endStatsList = document.getElementById('end-stats-list');
 const btnRematch = document.getElementById('btn-rematch');
 const btnBackLobby = document.getElementById('btn-back-lobby');
@@ -107,10 +117,12 @@ let reconnectTimer = null;
 let isUnloading = false;
 let currentLobby = null;
 let currentRoster = {};
+let latestLiveStats = [];
 let latestGameState = null;
 let availableGoalAnthems = [...GOAL_ANTHEMS];
 let isInMatch = false;
 let isLobbyOverlayOpen = false;
+let isTabScoreboardOpen = false;
 let draggedPlayerId = null;
 let isGameChatOpen = false;
 let gameChatOpenedAt = 0;
@@ -207,6 +219,8 @@ function openGameChat() {
 function openLobbyOverlay() {
   if (!isInMatch || isLobbyOverlayOpen) return;
   closeGameChat();
+  isTabScoreboardOpen = false;
+  if (hudTabScoreboard) hudTabScoreboard.classList.add('hidden');
   isLobbyOverlayOpen = true;
   keysDown.clear();
   maybeSendInput(true);
@@ -242,6 +256,8 @@ function setScreen(which) {
   }
   if (which !== 'game') {
     closeGameChat();
+    isTabScoreboardOpen = false;
+    if (hudTabScoreboard) hudTabScoreboard.classList.add('hidden');
     sound.stopGoalAnthem(0.2);
     renderer.exitPointerLockSafe();
   }
@@ -640,6 +656,7 @@ function connectWS() {
       case 'left_lobby':
         currentLobby = null;
         currentRoster = {};
+        latestLiveStats = [];
         latestGameState = null;
         renderPublicLobbies(msg.lobbies);
         setScreen('home');
@@ -648,6 +665,7 @@ function connectWS() {
       case 'kicked':
         currentLobby = null;
         currentRoster = {};
+        latestLiveStats = [];
         latestGameState = null;
         setScreen('home');
         showNotify(msg.message || 'Lobiden atıldın!', 4200);
@@ -655,6 +673,7 @@ function connectWS() {
 
       case 'match_started':
         currentRoster = {};
+        latestLiveStats = [];
         setScreen('game');
         break;
 
@@ -667,6 +686,11 @@ function connectWS() {
 
       case 'quick_chat':
         pushQuickChat(msg.sender, msg.text, msg.team);
+        if (msg.playerId) renderer.triggerPlayerEmote(msg.playerId, msg.emoji || '👊');
+        break;
+
+      case 'player_emote':
+        if (msg.playerId) renderer.triggerPlayerEmote(msg.playerId, msg.emoji || '👊');
         break;
 
       case 'state':
@@ -734,6 +758,9 @@ function hydrateState(msg) {
   if (msg.roster && typeof msg.roster === 'object') {
     currentRoster = { ...currentRoster, ...msg.roster };
   }
+  if (Array.isArray(msg.liveStats)) {
+    latestLiveStats = msg.liveStats;
+  }
   if (Array.isArray(msg.players)) {
     msg.players = msg.players.map((p) => {
       if (p.stamina !== undefined) return p;
@@ -757,6 +784,7 @@ function hydrateState(msg) {
         sliding: Boolean(f & 2),
         grounded: Boolean(f & 4),
         canAirDash: Boolean(f & 8),
+        onFire: Boolean(f & 16),
         dashTimer: p.dt || 0,
         dashDirX: p.dx || 0,
         dashDirZ: p.dz || 0,
@@ -766,6 +794,7 @@ function hydrateState(msg) {
         powerupActive: p.pa || null,
         powerupTimer: p.pt || 0,
         stunTimer: p.stT || 0,
+        shrinkTimer: p.shT || 0,
         goals: p.g || 0
       };
     });
@@ -840,6 +869,20 @@ function handleStateEvents(events) {
       } else {
         pushQuickChat('⚡ Şok', `${ev.byName} → ${ev.name} sersemletti!`, 'gold', 3500);
       }
+    } else if (ev.type === 'flame_shot') {
+      sound.playKick(1.0, true);
+      renderer.spawnShockwave(ev.x, ev.y, ev.z, 0, 1, 0xff3d00);
+      renderer.spawnParticles(ev.x, ev.y, ev.z, 0xff3d00, 32, 18, 0.36);
+      pushQuickChat('🌶️ Alevli Sucuk', `${ev.name} alevli roket şut çekti!`, ev.team, 3500);
+    } else if (ev.type === 'player_shrunk') {
+      sound.playPostClang();
+      renderer.spawnShockwave(ev.x, ev.y, ev.z, 0, 1, 0xc026d3);
+      renderer.spawnParticles(ev.x, ev.y, ev.z, 0xc026d3, 24, 13, 0.28);
+      if (ev.id === myId) {
+        showBanner('🤏 KIRINTI LANETİ!', `${ev.byName} seni kırıntıya çevirdi! (6 sn)`, 1700);
+      } else {
+        pushQuickChat('🤏 Lanet', `${ev.byName} → ${ev.name} kırıntı laneti attı!`, 'gold', 3500);
+      }
     } else if (ev.type === 'goal') {
       if (ev.goalAnthem && ev.goalAnthem.url) {
         sound.playGoalAnthem(ev.goalAnthem.url);
@@ -887,18 +930,24 @@ function updateHud(state) {
   hudClock.textContent = formatClock(state.timer);
   hudOvertime.classList.toggle('hidden', !state.overtime);
 
-  const inReplay = state.phase === 'goal_replay' && Boolean(state.replay);
+  const inReplay = (state.phase === 'goal_replay' || state.phase === 'best_moment') && Boolean(state.replay);
   replayOverlay.classList.toggle('hidden', !inReplay);
   soundWidget.classList.toggle('hidden', inReplay);
   if (inReplay) {
     const r = state.replay;
+    if (replayLivePill) {
+      replayLivePill.innerHTML = r.isBestMoment
+        ? '<span class="rec-dot"></span> 🎬 MAÇIN EN İYİ ANI'
+        : '<span class="rec-dot"></span> GOL TEKRARI';
+    }
     replaySlowmoPill.classList.toggle('hidden', !r.slowMo);
     const info = r.goalInfo;
     if (info) {
       const anthemPart = info.goalAnthem ? ` · 🎵 ${info.goalAnthem.name}` : '';
+      const flameTag = info.isFlameShot ? ' 🌶️' : '';
       replayScorerPill.textContent = info.isOwnGoal
         ? `⚽ ${info.scorerName} (Kendi Kalesine) · ${info.speedKmh} km/h${anthemPart}`
-        : `⚽ ${info.scorerName} · ${info.speedKmh} km/h${anthemPart}`;
+        : `⚽ ${info.scorerName}${flameTag} · ${info.speedKmh} km/h${anthemPart}`;
     }
     const voted = Array.isArray(r.skippedIds) && r.skippedIds.includes(myId);
     replaySkipBar.classList.toggle('voted', voted);
@@ -918,13 +967,16 @@ function updateHud(state) {
   const me = state.players.find((p) => p.id === myId);
   if (hudPowerupBox && hudPowerupText) {
     const pbox = state.pbox;
-    if (!pbox && !me?.powerupHeld && !me?.powerupActive && !(me?.stunTimer > 0)) {
+    if (!pbox && !me?.powerupHeld && !me?.powerupActive && !(me?.stunTimer > 0) && !(me?.shrinkTimer > 0)) {
       hudPowerupBox.classList.add('hidden');
     } else {
-      hudPowerupBox.classList.remove('hidden', 'box-ready', 'has-power', 'active-power', 'stunned');
+      hudPowerupBox.classList.remove('hidden', 'box-ready', 'has-power', 'active-power', 'stunned', 'cursed');
       if (me && me.stunTimer > 0) {
         hudPowerupBox.classList.add('stunned');
         hudPowerupText.textContent = `💫 SERSEMLEDİN! (${me.stunTimer.toFixed(1)}s)`;
+      } else if (me && me.shrinkTimer > 0) {
+        hudPowerupBox.classList.add('cursed');
+        hudPowerupText.textContent = `🤏 KIRINTI LANETİ! (${me.shrinkTimer.toFixed(1)}s)`;
       } else if (me && me.powerupActive) {
         const def = POWERUPS[me.powerupActive];
         hudPowerupBox.classList.add('active-power');
@@ -940,6 +992,10 @@ function updateHud(state) {
         hudPowerupText.textContent = `❓ Özel Güç Kutusu: ${pbox.t}s`;
       }
     }
+  }
+
+  if (isTabScoreboardOpen) {
+    renderTabScoreboard(state);
   }
 
   if (me) {
@@ -962,7 +1018,51 @@ function updateHud(state) {
   }
 }
 
+function renderTabScoreboard(state) {
+  if (!hudTabScoreboard || !tabSbBody) return;
+  if (tabSbScoreBlue) tabSbScoreBlue.textContent = String(state?.scores?.blue ?? 0);
+  if (tabSbScoreRed) tabSbScoreRed.textContent = String(state?.scores?.red ?? 0);
+
+  const rows = latestLiveStats.length > 0
+    ? latestLiveStats
+    : (state?.players || []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        goals: p.goals || 0,
+        assists: 0,
+        shots: 0,
+        shotsOnTarget: 0,
+        stuns: 0,
+        mvpScore: (p.goals || 0) * 100,
+        onFire: Boolean(p.onFire)
+      }));
+
+  const sorted = [...rows].sort((a, b) => {
+    if (a.team !== b.team) return a.team === 'blue' ? -1 : 1;
+    return (b.mvpScore || 0) - (a.mvpScore || 0);
+  });
+
+  tabSbBody.innerHTML = '';
+  for (const s of sorted) {
+    const tr = document.createElement('tr');
+    tr.className = `team-${s.team}${s.id === myId ? ' is-me' : ''}`;
+    const fireTag = s.onFire ? ' 🔥' : '';
+    const tdName = document.createElement('td');
+    tdName.textContent = `🍞 ${s.name}${fireTag}`;
+    tr.appendChild(tdName);
+    for (const val of [s.goals || 0, s.assists || 0, s.shots || 0, s.shotsOnTarget || 0, s.stuns || 0, s.mvpScore || 0]) {
+      const td = document.createElement('td');
+      td.textContent = String(val);
+      tr.appendChild(td);
+    }
+    tabSbBody.appendChild(tr);
+  }
+}
+
 function showMatchEnd(data) {
+  isTabScoreboardOpen = false;
+  if (hudTabScoreboard) hudTabScoreboard.classList.add('hidden');
   setScreen('end');
   if (data.winner === 'blue') {
     endTrophy.textContent = '🏆🔵';
@@ -976,17 +1076,87 @@ function showMatchEnd(data) {
   }
   endScoreline.textContent = `${data.scores.blue} - ${data.scores.red}`;
 
-  endStatsList.innerHTML = '';
-  for (const s of data.stats || []) {
-    const row = document.createElement('div');
-    row.className = 'stat-row';
-    row.style.borderLeft = `4px solid ${s.team === 'blue' ? '#2589ff' : '#ff3b3b'}`;
-    row.innerHTML = `
-      <span>🍞 ${s.name}</span>
-      <span>⚽ ${s.goals} Gol &nbsp;·&nbsp; 🧀 ${s.touches} Dokunuş</span>
-    `;
-    endStatsList.appendChild(row);
+  // MVP Card
+  if (endMvpCard) {
+    if (data.mvp) {
+      endMvpCard.classList.remove('hidden');
+      const m = data.mvp;
+      endMvpCard.innerHTML = `
+        <div class="mvp-left">
+          <span class="mvp-crown">👑</span>
+          <div>
+            <div class="mvp-label">MAÇIN MVP'Sİ</div>
+            <div class="mvp-name"></div>
+          </div>
+        </div>
+        <div class="mvp-metrics">
+          ⚽ ${m.goals || 0} Gol &nbsp;·&nbsp; 🎯 ${m.assists || 0} Asist &nbsp;·&nbsp; 🥅 ${m.shotsOnTarget || 0}/${m.shots || 0} Şut<br/>
+          ⭐ ${m.mvpScore || 0} MVP Puanı
+        </div>
+      `;
+      const nameEl = endMvpCard.querySelector('.mvp-name');
+      if (nameEl) nameEl.textContent = `${m.name}${m.onFire ? ' 🔥' : ''}`;
+    } else {
+      endMvpCard.classList.add('hidden');
+    }
   }
+
+  // Play of the Match bar
+  if (endBestMomentBar) {
+    if (data.hasBestMoment && data.bestMomentInfo) {
+      endBestMomentBar.classList.remove('hidden');
+      const bm = data.bestMomentInfo;
+      if (endBestMomentText) {
+        endBestMomentText.textContent = `🏆 En İyi An: ${bm.scorerName} (${bm.speedKmh} km/h${bm.isFlameShot ? ' 🌶️ Alevli Şut!' : ''})`;
+      }
+    } else {
+      endBestMomentBar.classList.add('hidden');
+    }
+  }
+
+  // Detailed Stats Table
+  endStatsList.innerHTML = '';
+  const table = document.createElement('table');
+  table.className = 'stats-table';
+  table.innerHTML = `
+    <thead>
+      <tr>
+        <th>Oyuncu</th>
+        <th>⚽ Gol</th>
+        <th>🎯 Asist</th>
+        <th>👟 Şut</th>
+        <th>🥅 İsabet</th>
+        <th>🧤 Kurt.</th>
+        <th>⚡ Stun</th>
+        <th>⭐ Puan</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  `;
+  const tbody = table.querySelector('tbody');
+  const mvpId = data.mvp?.id || null;
+  for (const s of data.stats || []) {
+    const tr = document.createElement('tr');
+    tr.className = `team-${s.team}${s.id === mvpId ? ' is-mvp' : ''}`;
+    const tdName = document.createElement('td');
+    tdName.textContent = `${s.id === mvpId ? '👑 ' : '🍞 '}${s.name}${s.onFire ? ' 🔥' : ''}`;
+    tr.appendChild(tdName);
+    for (const val of [
+      s.goals || 0,
+      s.assists || 0,
+      s.shots || 0,
+      s.shotsOnTarget || 0,
+      s.saves || 0,
+      s.stuns || 0,
+      s.mvpScore || 0
+    ]) {
+      const td = document.createElement('td');
+      td.textContent = String(val);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  endStatsList.appendChild(table);
 
   const isHost = currentLobby && currentLobby.hostId === myId;
   btnRematch.classList.toggle('hidden', !isHost);
@@ -1129,6 +1299,13 @@ btnRematch.onclick = () => {
 };
 
 btnBackLobby.onclick = () => send({ type: 'return_to_lobby' });
+
+if (btnWatchBestMoment) {
+  btnWatchBestMoment.onclick = () => {
+    sound.unlock();
+    send({ type: 'watch_best_moment' });
+  };
+}
 
 document.getElementById('btn-back-home').onclick = () => send({ type: 'leave_lobby' });
 
@@ -1395,6 +1572,16 @@ window.addEventListener('keydown', (e) => {
   if (isTypingInInput()) return;
   sound.unlock();
 
+  if (isInMatch && !isLobbyOverlayOpen && !isTypingInInput() && e.code === 'Tab') {
+    e.preventDefault();
+    if (!isTabScoreboardOpen) {
+      isTabScoreboardOpen = true;
+      if (hudTabScoreboard) hudTabScoreboard.classList.remove('hidden');
+      if (latestGameState) renderTabScoreboard(latestGameState);
+    }
+    return;
+  }
+
   if (isInMatch && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     e.preventDefault();
   }
@@ -1402,7 +1589,7 @@ window.addEventListener('keydown', (e) => {
   keysDown.add(e.code);
 
   if (isInMatch && e.code === 'Space' && !e.repeat) {
-    if (latestGameState?.phase === 'goal_replay') {
+    if (latestGameState?.phase === 'goal_replay' || latestGameState?.phase === 'best_moment') {
       send({ type: 'skip_replay' });
     } else {
       jumpSeq++;
@@ -1415,6 +1602,8 @@ window.addEventListener('keydown', (e) => {
   if (isInMatch && !e.repeat) {
     if (e.code === 'KeyE') {
       send({ type: 'use_powerup' });
+    } else if (e.code === 'KeyQ') {
+      send({ type: 'emote', emoji: '👊' });
     } else if (e.code === 'KeyF') {
       renderer.toggleFreeCam();
       updateCameraModeButton();
@@ -1438,11 +1627,19 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if (e.code === 'Tab' && isTabScoreboardOpen) {
+    isTabScoreboardOpen = false;
+    if (hudTabScoreboard) hudTabScoreboard.classList.add('hidden');
+  }
   keysDown.delete(e.code);
   if (isInMatch) maybeSendInput(false);
 });
 
 window.addEventListener('blur', () => {
+  if (isTabScoreboardOpen) {
+    isTabScoreboardOpen = false;
+    if (hudTabScoreboard) hudTabScoreboard.classList.add('hidden');
+  }
   keysDown.clear();
   if (isInMatch) maybeSendInput(true);
 });

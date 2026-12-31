@@ -11,6 +11,7 @@ import {
   BROADCAST_RATE,
   COSMETICS,
   DEFAULT_SETTINGS,
+  EMOTE_SLOTS,
   FIXED_DT,
   GOAL_ANTHEMS,
   GOAL_CELEBRATIONS,
@@ -308,6 +309,9 @@ class Room {
     this.bans = new Map(); // banId -> { id, name, ip, sessionId, bannedAt }
     this.nextBanSeq = 1;
     this.rosterVersion = 1;
+    this.statsVersion = 1;
+    this.bestMoment = null;
+    this.lastMatchEndPayload = null;
 
     // Match state
     this.timer = this.settings.durationSec;
@@ -361,9 +365,14 @@ class Room {
       vx: 0,
       vy: 0,
       vz: 0,
+      fireTimer: 0,
       lastTouchedBy: null,
       lastTouchedName: null,
-      lastTouchedTeam: null
+      lastTouchedTeam: null,
+      lastTouchedAt: 0,
+      prevTouchedBy: null,
+      prevTouchedTeam: null,
+      prevTouchedAt: 0
     };
   }
 
@@ -399,6 +408,7 @@ class Room {
     client.roomCode = this.code;
     client.team = team;
     client.lastRosterVersion = 0;
+    client.lastStatsVersion = 0;
     client.input = { moveX: 0, moveZ: 0, sprint: false, jumpSeq: 0 };
     this.clients.set(client.id, client);
 
@@ -655,6 +665,15 @@ class Room {
       powerupActive: null,
       powerupTimer: 0,
       stunTimer: 0,
+      shrinkTimer: 0,
+      goalStreak: prev ? (prev.goalStreak || 0) : 0,
+      onFire: prev ? Boolean(prev.onFire) : false,
+      shots: prev ? (prev.shots || 0) : 0,
+      shotsOnTarget: prev ? (prev.shotsOnTarget || 0) : 0,
+      assists: prev ? (prev.assists || 0) : 0,
+      stuns: prev ? (prev.stuns || 0) : 0,
+      saves: prev ? (prev.saves || 0) : 0,
+      lastShotAt: 0,
       goals: prev ? prev.goals : 0,
       touches: prev ? prev.touches : 0
     });
@@ -664,6 +683,35 @@ class Room {
     if (!ent || !ent.powerupHeld || ent.stunTimer > 0 || this.phase !== 'playing') return;
     const def = POWERUPS[ent.powerupHeld];
     if (!def) return;
+
+    // Instant-cast curse targeting nearest enemy!
+    if (ent.powerupHeld === 'shrink_curse') {
+      let nearest = null;
+      let bestDist = Infinity;
+      for (const other of this.entities.values()) {
+        if (other.team === ent.team) continue;
+        const d = Math.hypot(other.x - ent.x, other.z - ent.z);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = other;
+        }
+      }
+      if (!nearest) return;
+      nearest.shrinkTimer = def.duration;
+      ent.powerupHeld = null;
+      this.events.push({
+        type: 'player_shrunk',
+        id: nearest.id,
+        byId: ent.id,
+        name: nearest.name,
+        byName: ent.name,
+        x: nearest.x,
+        y: nearest.y + 1.0,
+        z: nearest.z
+      });
+      return;
+    }
+
     ent.powerupActive = ent.powerupHeld;
     ent.powerupTimer = def.duration;
     ent.powerupHeld = null;
@@ -686,6 +734,8 @@ class Room {
     this.overtime = false;
     this.winner = null;
     this.lastGoalInfo = null;
+    this.bestMoment = null;
+    this.lastMatchEndPayload = null;
     this.entities.clear();
     this.powerupBox = {
       active: false,
@@ -752,8 +802,10 @@ class Room {
     setupTeam(blueHumans, 'blue');
     setupTeam(redHumans, 'red');
     this.rosterVersion++;
+    this.statsVersion++;
     for (const c of this.clients.values()) {
       c.lastRosterVersion = 0;
+      c.lastStatsVersion = 0;
     }
 
     this.resetForKickoff();
@@ -808,6 +860,7 @@ class Room {
       ent.powerupActive = null;
       ent.powerupTimer = 0;
       ent.stunTimer = 0;
+      ent.shrinkTimer = 0;
       ent.celebrationType = null;
       ent.celebrationTime = 0;
     }
@@ -832,7 +885,8 @@ class Room {
       (p.sprinting ? 1 : 0) |
       (p.sliding ? 2 : 0) |
       (p.grounded ? 4 : 0) |
-      (p.canAirDash ? 8 : 0);
+      (p.canAirDash ? 8 : 0) |
+      (p.onFire ? 16 : 0);
     const obj = {
       id: p.id,
       x: Math.round(p.x * 100) / 100,
@@ -863,7 +917,40 @@ class Room {
     if (p.stunTimer > 0) {
       obj.stT = Math.round(p.stunTimer * 10) / 10;
     }
+    if (p.shrinkTimer > 0) {
+      obj.shT = Math.round(p.shrinkTimer * 10) / 10;
+    }
     return obj;
+  }
+
+  getStatsArray() {
+    const stats = [];
+    for (const ent of this.entities.values()) {
+      const mvpScore =
+        ent.goals * 100 +
+        (ent.assists || 0) * 60 +
+        (ent.saves || 0) * 50 +
+        (ent.shotsOnTarget || 0) * 15 +
+        (ent.stuns || 0) * 35 +
+        ent.touches * 2;
+      stats.push({
+        id: ent.id,
+        name: ent.name,
+        team: ent.team,
+        isBot: ent.isBot,
+        goals: ent.goals,
+        assists: ent.assists || 0,
+        shots: ent.shots || 0,
+        shotsOnTarget: ent.shotsOnTarget || 0,
+        saves: ent.saves || 0,
+        stuns: ent.stuns || 0,
+        touches: ent.touches,
+        onFire: Boolean(ent.onFire),
+        mvpScore
+      });
+    }
+    stats.sort((a, b) => b.mvpScore - a.mvpScore || b.goals - a.goals || b.assists - a.assists || b.shotsOnTarget - a.shotsOnTarget);
+    return stats;
   }
 
   getRosterMap() {
@@ -881,20 +968,28 @@ class Room {
 
   broadcastStateWithRoster(basePayload) {
     let baseJson = null;
-    let fullJson = null;
+    let rosterMap = null;
+    let statsArr = null;
     for (const c of this.clients.values()) {
       if (!c.ws || c.ws.readyState !== 1) continue;
-      if (c.lastRosterVersion !== this.rosterVersion) {
-        if (!fullJson) {
-          fullJson = JSON.stringify({ ...basePayload, roster: this.getRosterMap() });
-        }
-        c.ws.send(fullJson);
-        c.lastRosterVersion = this.rosterVersion;
-      } else {
-        if (!baseJson) {
-          baseJson = JSON.stringify(basePayload);
-        }
+      const needRoster = c.lastRosterVersion !== this.rosterVersion;
+      const needStats = c.lastStatsVersion !== this.statsVersion;
+      if (!needRoster && !needStats) {
+        if (!baseJson) baseJson = JSON.stringify(basePayload);
         c.ws.send(baseJson);
+      } else {
+        const extra = { ...basePayload };
+        if (needRoster) {
+          if (!rosterMap) rosterMap = this.getRosterMap();
+          extra.roster = rosterMap;
+          c.lastRosterVersion = this.rosterVersion;
+        }
+        if (needStats) {
+          if (!statsArr) statsArr = this.getStatsArray();
+          extra.liveStats = statsArr;
+          c.lastStatsVersion = this.statsVersion;
+        }
+        c.ws.send(JSON.stringify(extra));
       }
     }
   }
@@ -911,7 +1006,8 @@ class Room {
         z: Math.round(this.ball.z * 100) / 100,
         vx: Math.round(this.ball.vx * 100) / 100,
         vy: Math.round(this.ball.vy * 100) / 100,
-        vz: Math.round(this.ball.vz * 100) / 100
+        vz: Math.round(this.ball.vz * 100) / 100,
+        ...(this.ball.fireTimer > 0 ? { fire: 1 } : {})
       },
       players
     });
@@ -929,6 +1025,26 @@ class Room {
     this.replayCursor = 0;
     this.replayGoalTriggered = false;
     this.skipVotes.clear();
+
+    // Record Play of the Match (Best Moment) if this goal beats previous best!
+    if (this.lastGoalInfo && this.replayFrames.length >= 4) {
+      const scorer = this.lastGoalInfo.scorerId ? this.entities.get(this.lastGoalInfo.scorerId) : null;
+      const momentScore =
+        (this.lastGoalInfo.speedKmh || 0) +
+        (this.lastGoalInfo.isFlameShot ? 65 : 0) +
+        (this.overtime ? 80 : 0) +
+        (scorer?.onFire ? 25 : 0);
+      if (!this.bestMoment || momentScore >= this.bestMoment.score) {
+        this.bestMoment = {
+          id: this.lastGoalInfo.goalId,
+          score: momentScore,
+          frames: this.replayFrames.slice(),
+          goalFrameIndex: this.replayGoalFrameIndex,
+          goalInfo: { ...this.lastGoalInfo }
+        };
+      }
+    }
+
     if (this.replayFrames.length < 4) {
       this.finishReplay();
       return;
@@ -936,9 +1052,27 @@ class Room {
     this.phase = 'goal_replay';
   }
 
+  startBestMomentReplay() {
+    if (!this.bestMoment || this.bestMoment.frames.length < 4) {
+      this.finalizeMatchEnd();
+      return;
+    }
+    this.replayFrames = this.bestMoment.frames;
+    this.replayGoalFrameIndex = this.bestMoment.goalFrameIndex;
+    this.replayCursor = 0;
+    this.replayGoalTriggered = false;
+    this.skipVotes.clear();
+    this.phase = 'best_moment';
+  }
+
   finishReplay() {
+    const wasBestMoment = this.phase === 'best_moment';
     this.replayFrames = [];
     this.skipVotes.clear();
+    if (wasBestMoment) {
+      this.finalizeMatchEnd();
+      return;
+    }
     const hitScoreLimit =
       this.settings.scoreLimit > 0 &&
       (this.scores.blue >= this.settings.scoreLimit ||
@@ -1045,21 +1179,22 @@ class Room {
       return;
     }
 
-    if (this.phase === 'goal_replay') {
+    if (this.phase === 'goal_replay' || this.phase === 'best_moment') {
       const distToGoalFrame = this.replayCursor - this.replayGoalFrameIndex;
       const inSlowMo = distToGoalFrame >= -18 && distToGoalFrame <= 14;
       const playbackSpeed = inSlowMo ? 0.45 : 0.95;
       this.replayCursor += 30 * playbackSpeed * dt;
 
+      const info = this.phase === 'best_moment' ? this.bestMoment?.goalInfo : this.lastGoalInfo;
       if (!this.replayGoalTriggered && this.replayCursor >= this.replayGoalFrameIndex) {
         this.replayGoalTriggered = true;
-        if (this.lastGoalInfo) {
+        if (info) {
           this.events.push({
             type: 'replay_goal_impact',
-            scoringTeam: this.lastGoalInfo.scoringTeam,
-            x: this.lastGoalInfo.goalPos.x,
-            y: this.lastGoalInfo.goalPos.y,
-            z: this.lastGoalInfo.goalPos.z
+            scoringTeam: info.scoringTeam,
+            x: info.goalPos.x,
+            y: info.goalPos.y,
+            z: info.goalPos.z
           });
         }
       }
@@ -1091,32 +1226,39 @@ class Room {
     this.checkGoal();
   }
 
-  finishMatch() {
+  finishMatch(skipBestMoment = false) {
+    const endedOnTimer = this.phase === 'playing';
+    const bestIsDifferentGoal =
+      this.bestMoment && (!this.lastGoalInfo || this.bestMoment.id !== this.lastGoalInfo.goalId);
+    if (!skipBestMoment && this.bestMoment && this.bestMoment.frames.length >= 4 && (endedOnTimer || bestIsDifferentGoal)) {
+      this.startBestMomentReplay();
+      return;
+    }
+    this.finalizeMatchEnd();
+  }
+
+  finalizeMatchEnd() {
     this.phase = 'match_end';
     if (this.scores.blue > this.scores.red) this.winner = 'blue';
     else if (this.scores.red > this.scores.blue) this.winner = 'red';
     else this.winner = 'draw';
 
-    const stats = [];
-    for (const ent of this.entities.values()) {
-      stats.push({
-        id: ent.id,
-        name: ent.name,
-        team: ent.team,
-        isBot: ent.isBot,
-        goals: ent.goals,
-        touches: ent.touches
-      });
-    }
-    stats.sort((a, b) => b.goals - a.goals || b.touches - a.touches);
+    const stats = this.getStatsArray();
+    const mvp = stats.length > 0 ? stats[0] : null;
+    const bestMomentInfo = this.bestMoment ? this.bestMoment.goalInfo : null;
 
-    this.events.push({ type: 'match_end', winner: this.winner });
-    this.broadcast({
+    this.lastMatchEndPayload = {
       type: 'match_end',
       winner: this.winner,
       scores: this.scores,
-      stats
-    });
+      stats,
+      mvp,
+      bestMomentInfo,
+      hasBestMoment: Boolean(this.bestMoment && this.bestMoment.frames.length >= 4)
+    };
+
+    this.events.push({ type: 'match_end', winner: this.winner });
+    this.broadcast(this.lastMatchEndPayload);
     this.broadcastLobbyState();
   }
 
@@ -1134,6 +1276,13 @@ class Room {
 
     // 1b. Update Center Mystery (?) Power-Up Box
     const entityList = Array.from(this.entities.values());
+    const getScale = (ent) =>
+      ent.powerupActive === 'giant'
+        ? POWERUPS.giant.scale
+        : ent.shrinkTimer > 0
+          ? POWERUPS.shrink_curse.scale
+          : 1.0;
+
     if (!isCelebration && this.settings.powerupsEnabled) {
       if (!this.powerupBox.active) {
         this.powerupBox.nextSpawnIn -= dt;
@@ -1145,7 +1294,7 @@ class Room {
       } else {
         for (const p of entityList) {
           if (p.stunTimer > 0) continue;
-          const pr = p.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
+          const pr = PLAYER.radius * getScale(p);
           const dx = p.x - POWERUP_BOX.x;
           const dz = p.z - POWERUP_BOX.z;
           if (p.y < 4.5 && dx * dx + dz * dz < (pr + POWERUP_BOX.radius) ** 2) {
@@ -1175,7 +1324,7 @@ class Room {
         continue;
       }
 
-      // Tick power-up & stun timers
+      // Tick power-up, stun & shrink timers
       if (p.powerupTimer > 0) {
         p.powerupTimer = Math.max(0, p.powerupTimer - dt);
         if (p.powerupTimer <= 0) {
@@ -1185,11 +1334,18 @@ class Room {
       if (p.stunTimer > 0) {
         p.stunTimer = Math.max(0, p.stunTimer - dt);
       }
+      if (p.shrinkTimer > 0) {
+        p.shrinkTimer = Math.max(0, p.shrinkTimer - dt);
+      }
 
       // Bot auto-activation of held power-ups
       if (p.isBot && !isCelebration && p.powerupHeld && p.stunTimer <= 0) {
-        if (p.powerupHeld === 'giant') {
+        if (p.powerupHeld === 'giant' || p.powerupHeld === 'shrink_curse') {
           this.activatePowerup(p);
+        } else if (p.powerupHeld === 'flame_shot') {
+          if (Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < 22) {
+            this.activatePowerup(p);
+          }
         } else if (p.powerupHeld === 'magnet') {
           if (Math.hypot(this.ball.x - p.x, this.ball.z - p.z) < POWERUPS.magnet.radius) {
             this.activatePowerup(p);
@@ -1391,9 +1547,10 @@ class Room {
         p.grounded = false;
       }
 
-      // Giant Toast scaled hitbox!
-      const pRadius = p.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
-      const pHeight = p.powerupActive === 'giant' ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
+      // Scaled hitbox (Giant Toast or Shrunk Curse!)
+      const pScale = getScale(p);
+      const pRadius = PLAYER.radius * pScale;
+      const pHeight = PLAYER.height * pScale;
 
       // Ceiling
       if (p.y + pHeight > this.arena.height) {
@@ -1423,10 +1580,12 @@ class Room {
       for (let j = i + 1; j < entityList.length; j++) {
         const a = entityList[i];
         const b = entityList[j];
-        const rA = a.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
-        const hA = a.powerupActive === 'giant' ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
-        const rB = b.powerupActive === 'giant' ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
-        const hB = b.powerupActive === 'giant' ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
+        const sA = getScale(a);
+        const sB = getScale(b);
+        const rA = PLAYER.radius * sA;
+        const hA = PLAYER.height * sA;
+        const rB = PLAYER.radius * sB;
+        const hB = PLAYER.height * sB;
 
         const dy = Math.abs(a.y - b.y);
         if (dy > Math.max(hA, hB) * 0.95) continue;
@@ -1456,8 +1615,8 @@ class Room {
               const impulse = -relNormal * 0.75;
               const aDashBonus = a.dashTimer > 0 ? 10 : 0;
               const bDashBonus = b.dashTimer > 0 ? 10 : 0;
-              const aMass = a.powerupActive === 'giant' ? 1.55 : 1.0;
-              const bMass = b.powerupActive === 'giant' ? 1.55 : 1.0;
+              const aMass = a.powerupActive === 'giant' ? 1.55 : a.shrinkTimer > 0 ? 0.65 : 1.0;
+              const bMass = b.powerupActive === 'giant' ? 1.55 : b.shrinkTimer > 0 ? 0.65 : 1.0;
               a.vx -= nx * ((impulse + bDashBonus) * (bMass / aMass));
               a.vz -= nz * ((impulse + bDashBonus) * (bMass / aMass));
               b.vx += nx * ((impulse + aDashBonus) * (aMass / bMass));
@@ -1471,6 +1630,8 @@ class Room {
             b.vz += nz * 16;
             b.vy = Math.max(b.vy, 5.5);
             b.grounded = false;
+            a.stuns = (a.stuns || 0) + 1;
+            this.statsVersion++;
             this.events.push({
               type: 'player_stunned',
               id: b.id,
@@ -1488,6 +1649,8 @@ class Room {
             a.vz -= nz * 16;
             a.vy = Math.max(a.vy, 5.5);
             a.grounded = false;
+            b.stuns = (b.stuns || 0) + 1;
+            this.statsVersion++;
             this.events.push({
               type: 'player_stunned',
               id: a.id,
@@ -1503,8 +1666,11 @@ class Room {
       }
     }
 
-    // 4. Step Kaşar Cheese Ball (+ Kaşar Mıknatısı magnetic pull!)
+    // 4. Step Kaşar Cheese Ball (+ Kaşar Mıknatısı magnetic pull & Flame Shot timer!)
     const ball = this.ball;
+    if (ball.fireTimer > 0) {
+      ball.fireTimer = Math.max(0, ball.fireTimer - dt);
+    }
     if (!isCelebration) {
       for (const p of entityList) {
         if (p.powerupActive !== 'magnet' || p.stunTimer > 0) continue;
@@ -1575,12 +1741,16 @@ class Room {
 
     this.resolveArenaBounds(ball, BALL.radius, BALL.radius * 2, BALL.wallBounce, true);
 
-    // 5. Player-vs-Ball collisions (with Giant Toast bigger hitbox & kick!)
+    // 5. Player-vs-Ball collisions (Giant Toast, Flame Shot, Shrink Curse + Shot/Save stats!)
     if (!isCelebration) {
+      const nowMs = Date.now();
       for (const p of entityList) {
         const isGiant = p.powerupActive === 'giant';
-        const pRadius = isGiant ? PLAYER.radius * POWERUPS.giant.scale : PLAYER.radius;
-        const pHeight = isGiant ? PLAYER.height * POWERUPS.giant.scale : PLAYER.height;
+        const isFlame = p.powerupActive === 'flame_shot';
+        const isShrunk = p.shrinkTimer > 0;
+        const pScale = getScale(p);
+        const pRadius = PLAYER.radius * pScale;
+        const pHeight = PLAYER.height * pScale;
         const pcx = p.x;
         const pcy = p.y + pHeight * 0.5;
         const pcz = p.z;
@@ -1601,12 +1771,21 @@ class Room {
           ball.y = Math.max(BALL.radius, ball.y + ny * overlap);
           ball.z += nz * overlap;
 
+          const prevBallVx = ball.vx;
+          const prevBallVz = ball.vz;
+
           const playerSpeed = Math.hypot(p.vx, p.vy, p.vz);
           const isPowerDash = p.dashTimer > 0;
-          const giantMult = isGiant ? POWERUPS.giant.kickMult : 1.0;
-          const multiplier = (isPowerDash ? 1.48 : p.sprinting ? 1.22 : 1.0) * giantMult;
+          const powerMult = isFlame
+            ? POWERUPS.flame_shot.kickMult
+            : isGiant
+              ? POWERUPS.giant.kickMult
+              : isShrunk
+                ? POWERUPS.shrink_curse.kickMult
+                : 1.0;
+          const multiplier = (isPowerDash ? 1.48 : p.sprinting ? 1.22 : 1.0) * powerMult;
 
-          const baseKick = Math.max(10.5, playerSpeed * 1.12) * multiplier;
+          const baseKick = Math.max(isFlame ? 18 : 10.5, playerSpeed * 1.12) * multiplier;
           const relVx = ball.vx - p.vx;
           const relVy = ball.vy - p.vy;
           const relVz = ball.vz - p.vz;
@@ -1615,28 +1794,87 @@ class Room {
           if (approach < 4) {
             const kickX = nx * baseKick + p.vx * 0.42;
             const kickZ = nz * baseKick + p.vz * 0.42;
-            let kickY = Math.max(ny * baseKick * 0.55, isPowerDash ? 8.0 : 2.2);
+            let kickY = Math.max(ny * baseKick * 0.55, isFlame ? 6.5 : isPowerDash ? 8.0 : 2.2);
             if (!p.grounded) kickY += 2.2;
 
             ball.vx = kickX;
-            ball.vy = Math.min(24, kickY);
+            ball.vy = Math.min(isFlame ? 28 : 24, kickY);
             ball.vz = kickZ;
 
+            const maxSpd = isFlame ? POWERUPS.flame_shot.maxBallSpeed : BALL.maxSpeed;
             const bSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
-            if (bSpeed > BALL.maxSpeed) {
-              const scale = BALL.maxSpeed / bSpeed;
+            if (bSpeed > maxSpd) {
+              const scale = maxSpd / bSpeed;
               ball.vx *= scale;
               ball.vy *= scale;
               ball.vz *= scale;
             }
 
+            if (isFlame) {
+              p.powerupActive = null;
+              p.powerupTimer = 0;
+              ball.fireTimer = POWERUPS.flame_shot.fireDuration;
+              this.events.push({
+                type: 'flame_shot',
+                id: p.id,
+                name: p.name,
+                team: p.team,
+                x: ball.x,
+                y: ball.y,
+                z: ball.z
+              });
+            }
+
+            // Assist chain tracking
+            if (ball.lastTouchedBy && ball.lastTouchedBy !== p.id) {
+              ball.prevTouchedBy = ball.lastTouchedBy;
+              ball.prevTouchedTeam = ball.lastTouchedTeam;
+              ball.prevTouchedAt = ball.lastTouchedAt || nowMs;
+            }
             ball.lastTouchedBy = p.id;
             ball.lastTouchedName = p.name;
             ball.lastTouchedTeam = p.team;
+            ball.lastTouchedAt = nowMs;
             p.touches++;
 
+            // Save & Shot / Shot-on-Target stats (debounced 900ms per player)
+            const ownGoalZ = p.team === 'blue' ? -this.arena.halfLength : this.arena.halfLength;
+            const oppGoalZ = -ownGoalZ;
+            const towardOwnBefore = p.team === 'blue' ? -prevBallVz : prevBallVz;
+            const distToOwnGoal = Math.abs(ball.z - ownGoalZ);
+
+            if (
+              nowMs - (p.lastShotAt || 0) > 900 &&
+              towardOwnBefore > 13 &&
+              distToOwnGoal < 24 &&
+              Math.abs(ball.x) < this.arena.goalHalfWidth + 6
+            ) {
+              const towardOwnAfter = p.team === 'blue' ? -ball.vz : ball.vz;
+              if (towardOwnAfter < 4) {
+                p.saves = (p.saves || 0) + 1;
+                p.lastShotAt = nowMs;
+                this.statsVersion++;
+              }
+            }
+
+            const towardOpp = p.team === 'blue' ? ball.vz : -ball.vz;
+            if (nowMs - (p.lastShotAt || 0) > 900 && towardOpp > 16) {
+              const timeToGoal = Math.abs(oppGoalZ - ball.z) / towardOpp;
+              if (timeToGoal < 3.6) {
+                const projX = Math.abs(ball.x + ball.vx * timeToGoal);
+                if (projX < this.arena.goalHalfWidth + 8.5) {
+                  p.shots = (p.shots || 0) + 1;
+                  if (projX < this.arena.goalHalfWidth + 1.5) {
+                    p.shotsOnTarget = (p.shotsOnTarget || 0) + 1;
+                  }
+                  p.lastShotAt = nowMs;
+                  this.statsVersion++;
+                }
+              }
+            }
+
             this.events.push({
-              type: isPowerDash ? 'power_hit' : 'ball_hit',
+              type: isFlame || isPowerDash ? 'power_hit' : 'ball_hit',
               id: p.id,
               x: ball.x,
               y: ball.y,
@@ -1819,8 +2057,29 @@ class Room {
     const isOwnGoal = ball.lastTouchedTeam && ball.lastTouchedTeam !== scoringTeam;
     if (ball.lastTouchedBy && !isOwnGoal) {
       const scorer = this.entities.get(ball.lastTouchedBy);
-      if (scorer) scorer.goals++;
+      if (scorer) {
+        scorer.goals++;
+        scorer.goalStreak = (scorer.goalStreak || 0) + 1;
+        scorer.onFire = scorer.goalStreak >= 2;
+      }
+      if (
+        ball.prevTouchedBy &&
+        ball.prevTouchedBy !== ball.lastTouchedBy &&
+        ball.prevTouchedTeam === scoringTeam &&
+        Date.now() - (ball.prevTouchedAt || 0) < 6500
+      ) {
+        const assister = this.entities.get(ball.prevTouchedBy);
+        if (assister) assister.assists = (assister.assists || 0) + 1;
+      }
     }
+    // Conceding team loses their On-Fire streak
+    for (const ent of this.entities.values()) {
+      if (ent.team !== scoringTeam) {
+        ent.goalStreak = 0;
+        ent.onFire = false;
+      }
+    }
+    this.statsVersion++;
 
     const speedUnits = Math.hypot(ball.vx, ball.vy, ball.vz);
     const speedKmh = Math.round(speedUnits * 3.1);
@@ -1843,10 +2102,12 @@ class Room {
       : null;
 
     this.lastGoalInfo = {
+      goalId: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       scoringTeam,
       scorerId: ball.lastTouchedBy || null,
       scorerName: ball.lastTouchedName || (scoringTeam === 'blue' ? 'Mavi Takım' : 'Kırmızı Takım'),
       isOwnGoal: Boolean(isOwnGoal),
+      isFlameShot: ball.fireTimer > 0,
       speedKmh,
       goalAnthem,
       celebration,
@@ -1895,15 +2156,17 @@ class Room {
   broadcastSnapshot() {
     if (this.phase === 'lobby' || this.phase === 'match_end') return;
 
-    if (this.phase === 'goal_replay' && this.replayFrames.length > 0) {
+    if ((this.phase === 'goal_replay' || this.phase === 'best_moment') && this.replayFrames.length > 0) {
       const idx = Math.min(this.replayFrames.length - 1, Math.max(0, Math.floor(this.replayCursor)));
       const frame = this.replayFrames[idx];
       const distToGoalFrame = this.replayCursor - this.replayGoalFrameIndex;
       const slowMo = distToGoalFrame >= -18 && distToGoalFrame <= 14;
+      const isBestMoment = this.phase === 'best_moment';
+      const activeGoalInfo = isBestMoment ? this.bestMoment?.goalInfo : this.lastGoalInfo;
 
       const payload = {
         type: 'state',
-        phase: 'goal_replay',
+        phase: this.phase,
         timer: Math.round(this.timer * 10) / 10,
         phaseTimer: 0,
         overtime: this.overtime,
@@ -1915,9 +2178,10 @@ class Room {
         replay: {
           progress: Math.min(1, this.replayCursor / Math.max(1, this.replayFrames.length - 1)),
           slowMo,
-          scorerId: this.lastGoalInfo?.scorerId || null,
-          goalInfo: this.lastGoalInfo,
-          goalPos: this.lastGoalInfo?.goalPos || { x: 0, y: 3, z: 0 },
+          isBestMoment,
+          scorerId: activeGoalInfo?.scorerId || null,
+          goalInfo: activeGoalInfo,
+          goalPos: activeGoalInfo?.goalPos || { x: 0, y: 3, z: 0 },
           skipCount: this.skipVotes.size,
           skipRequired: this.getRequiredSkipVotes(),
           skippedIds: Array.from(this.skipVotes)
@@ -1948,7 +2212,8 @@ class Room {
         z: Math.round(this.ball.z * 100) / 100,
         vx: Math.round(this.ball.vx * 100) / 100,
         vy: Math.round(this.ball.vy * 100) / 100,
-        vz: Math.round(this.ball.vz * 100) / 100
+        vz: Math.round(this.ball.vz * 100) / 100,
+        ...(this.ball.fireTimer > 0 ? { fire: 1 } : {})
       },
       players,
       pads: this.pads.map((pad) => (pad.active ? 1 : 0)),
@@ -2006,6 +2271,7 @@ wss.on('connection', (ws, req) => {
     msgWindowStart: Date.now(),
     msgCountInWindow: 0,
     lastChatAt: 0,
+    lastEmoteAt: 0,
     lastChatText: '',
     chatTimestamps: [],
     spamStrikes: 0,
@@ -2300,7 +2566,8 @@ wss.on('connection', (ws, req) => {
       case 'quick_chat': {
         const room = rooms.get(client.roomCode);
         if (!room) return;
-        const text = QUICK_CHATS[Number(msg.slot)];
+        const slotIdx = Number(msg.slot);
+        const text = QUICK_CHATS[slotIdx];
         if (!text) return;
         if (!checkChatSpam(client, text, true)) return;
         room.broadcast({
@@ -2308,17 +2575,44 @@ wss.on('connection', (ws, req) => {
           playerId: client.id,
           sender: client.name,
           team: client.team,
+          emoji: EMOTE_SLOTS[slotIdx] || '👊',
           text
+        });
+        break;
+      }
+
+      case 'emote': {
+        const room = rooms.get(client.roomCode);
+        if (!room) return;
+        const now = Date.now();
+        if (now - client.lastEmoteAt < 600) return;
+        client.lastEmoteAt = now;
+        const allowed = ['👊', '🔥', '😂', '👏', '🌶️'];
+        const emoji = allowed.includes(msg.emoji) ? msg.emoji : '👊';
+        room.broadcast({
+          type: 'player_emote',
+          playerId: client.id,
+          emoji
         });
         break;
       }
 
       case 'skip_replay': {
         const room = rooms.get(client.roomCode);
-        if (!room || room.phase !== 'goal_replay') return;
+        if (!room || (room.phase !== 'goal_replay' && room.phase !== 'best_moment')) return;
         room.skipVotes.add(client.id);
         if (room.skipVotes.size >= room.getRequiredSkipVotes()) {
           room.finishReplay();
+        }
+        break;
+      }
+
+      case 'watch_best_moment': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.phase !== 'match_end') return;
+        if (room.bestMoment && room.bestMoment.frames.length >= 4) {
+          room.startBestMomentReplay();
+          room.broadcast({ type: 'match_started' });
         }
         break;
       }
