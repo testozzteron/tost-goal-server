@@ -538,6 +538,7 @@ class Room {
     this.overtime = false;
     this.scores = { blue: 0, red: 0 };
     this.goalWalls = { blue: 0, red: 0 };
+    this.paused = false;
     this.winner = null;
     this.lastGoalInfo = null;
     this.entities = new Map();
@@ -806,6 +807,7 @@ class Room {
       code: this.code,
       hostId: this.hostId,
       phase: this.phase,
+      paused: Boolean(this.paused),
       settings: this.settings,
       players,
       bannedList,
@@ -986,6 +988,7 @@ class Room {
     this.applyArenaFromSettings();
     this.scores = { blue: 0, red: 0 };
     this.goalWalls = { blue: 0, red: 0 };
+    this.paused = false;
     this.timer = this.settings.durationSec;
     this.overtime = false;
     this.winner = null;
@@ -1071,6 +1074,7 @@ class Room {
 
   resetForKickoff() {
     this.phase = 'countdown';
+    this.paused = false;
     this.phaseTimer = 3.0;
     this.lastCountdownDigit = 4;
     this.ball = this.createBall();
@@ -1125,11 +1129,22 @@ class Room {
 
   returnToLobby() {
     this.phase = 'lobby';
+    this.paused = false;
     this.entities.clear();
     this.events.length = 0;
     this.replayBuffer = [];
     this.replayFrames = [];
     this.skipVotes.clear();
+    this.broadcastLobbyState();
+  }
+
+  setPaused(nextPaused) {
+    if (this.phase === 'lobby' || this.phase === 'match_end') return;
+    const val = Boolean(nextPaused);
+    if (this.paused === val) return;
+    this.paused = val;
+    this.events.push({ type: 'match_paused', paused: val });
+    this.addSystemChat(val ? '⏸️ Maç lider tarafından durduruldu.' : '▶ Maç kaldığı yerden devam ediyor!');
     this.broadcastLobbyState();
   }
 
@@ -1412,6 +1427,8 @@ class Room {
       this.pruneDeadClients();
       if (!rooms.has(this.code)) return;
     }
+
+    if (this.paused) return;
 
     if (this.phase === 'countdown') {
       this.phaseTimer -= dt;
@@ -2485,6 +2502,7 @@ class Room {
       const payload = {
         type: 'state',
         phase: this.phase,
+        paused: Boolean(this.paused),
         timer: Math.round(this.timer * 10) / 10,
         phaseTimer: 0,
         overtime: this.overtime,
@@ -2520,6 +2538,7 @@ class Room {
     const payload = {
       type: 'state',
       phase: this.phase,
+      paused: Boolean(this.paused),
       timer: Math.round(this.timer * 10) / 10,
       phaseTimer: Math.round(this.phaseTimer * 10) / 10,
       overtime: this.overtime,
@@ -2916,6 +2935,13 @@ wss.on('connection', (ws, req) => {
         const room = rooms.get(client.roomCode);
         if (!room || room.hostId !== client.id) return;
         room.returnToLobby();
+        break;
+      }
+
+      case 'toggle_pause': {
+        const room = rooms.get(client.roomCode);
+        if (!room || room.hostId !== client.id) return;
+        room.setPaused(typeof msg.paused === 'boolean' ? msg.paused : !room.paused);
         break;
       }
 

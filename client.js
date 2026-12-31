@@ -56,6 +56,7 @@ const lobbyChatForm = document.getElementById('lobby-chat-form');
 const lobbyChatInput = document.getElementById('lobby-chat-input');
 const btnStartMatch = document.getElementById('btn-start-match');
 const btnResumeMatch = document.getElementById('btn-resume-match');
+const btnPauseMatch = document.getElementById('btn-pause-match');
 const btnRestartMatch = document.getElementById('btn-restart-match');
 const btnStopMatch = document.getElementById('btn-stop-match');
 const waitingHostMsg = document.getElementById('waiting-host-msg');
@@ -83,6 +84,8 @@ const ingameChatInput = document.getElementById('ingame-chat-input');
 const centerBanner = document.getElementById('center-banner');
 const bannerTitle = document.getElementById('banner-title');
 const bannerSub = document.getElementById('banner-sub');
+const hudPausedBanner = document.getElementById('hud-paused-banner');
+const hudPausedSub = document.getElementById('hud-paused-sub');
 
 const replayOverlay = document.getElementById('replay-overlay');
 const replayLivePill = document.getElementById('replay-live-pill');
@@ -533,11 +536,21 @@ function renderLobby(lobby) {
 
   renderer.rebuildArena(selMapSize.value, selGoalSize.value);
 
-  if (lobbyLiveBadge) lobbyLiveBadge.classList.toggle('hidden', !matchActive);
+  if (lobbyLiveBadge) {
+    lobbyLiveBadge.classList.toggle('hidden', !matchActive);
+    lobbyLiveBadge.classList.toggle('paused', Boolean(lobby.paused));
+    lobbyLiveBadge.textContent = lobby.paused ? '⏸️ MAÇ DURDURULDU' : '🟢 MAÇ DEVAM EDİYOR';
+  }
   if (hostDragHint) hostDragHint.classList.toggle('hidden', !isHost);
   btnStartMatch.classList.toggle('hidden', matchActive || !isHost);
   waitingHostMsg.classList.toggle('hidden', matchActive || isHost);
   if (btnResumeMatch) btnResumeMatch.classList.toggle('hidden', !matchActive);
+  if (btnPauseMatch) {
+    btnPauseMatch.classList.toggle('hidden', !matchActive || !isHost);
+    btnPauseMatch.textContent = lobby.paused ? '▶ Devam Ettir' : '⏸️ Maçı Durdur';
+    btnPauseMatch.classList.toggle('btn-primary', Boolean(lobby.paused));
+    btnPauseMatch.classList.toggle('btn-gold', !lobby.paused);
+  }
   if (btnRestartMatch) btnRestartMatch.classList.toggle('hidden', !matchActive || !isHost);
   if (btnStopMatch) btnStopMatch.classList.toggle('hidden', !matchActive || !isHost);
 
@@ -929,6 +942,11 @@ function handleStateEvents(events) {
     } else if (ev.type === 'overtime') {
       sound.playWhistle();
       showBanner('ALTIN GOL!', 'İlk golü atan kazanır!', 2000);
+    } else if (ev.type === 'match_paused') {
+      sound.playWhistle();
+      if (!ev.paused) {
+        showBanner('▶ DEVAM!', 'Maç kaldığı yerden sürüyor!', 950);
+      }
     } else if (ev.type === 'jump') {
       if (ev.id === myId) sound.playJump();
       renderer.spawnParticles(ev.x, 0.2, ev.z, 0xf6d899, 7, 5, 0.18);
@@ -1058,6 +1076,17 @@ function updateHud(state) {
   hudScoreRed.textContent = String(state.scores.red);
   hudClock.textContent = formatClock(state.timer);
   hudOvertime.classList.toggle('hidden', !state.overtime);
+
+  if (hudPausedBanner) {
+    const isPaused = Boolean(state.paused);
+    hudPausedBanner.classList.toggle('hidden', !isPaused);
+    if (isPaused && hudPausedSub) {
+      const isHostNow = currentLobby && currentLobby.hostId === myId;
+      hudPausedSub.textContent = isHostNow
+        ? 'Devam ettirmek için [P] bas veya ESC → ▶ Devam Ettir'
+        : 'Lobi lideri devam ettirdiğinde kaldığı yerden sürecek...';
+    }
+  }
 
   const inReplay = (state.phase === 'goal_replay' || state.phase === 'best_moment') && Boolean(state.replay);
   replayOverlay.classList.toggle('hidden', !inReplay);
@@ -1406,6 +1435,16 @@ if (btnResumeMatch) {
   btnResumeMatch.onclick = () => closeLobbyOverlay();
 }
 
+if (btnPauseMatch) {
+  btnPauseMatch.onclick = () => {
+    const willResume = Boolean(currentLobby?.paused);
+    send({ type: 'toggle_pause', paused: !willResume });
+    if (willResume) {
+      closeLobbyOverlay();
+    }
+  };
+}
+
 if (btnRestartMatch) {
   btnRestartMatch.onclick = () => {
     sound.unlock();
@@ -1744,6 +1783,10 @@ window.addEventListener('keydown', (e) => {
   if (isInMatch && !e.repeat) {
     if (e.code === 'KeyE') {
       send({ type: 'use_powerup' });
+    } else if (e.code === 'KeyP') {
+      if (currentLobby && currentLobby.hostId === myId) {
+        send({ type: 'toggle_pause' });
+      }
     } else if (e.code === 'KeyQ') {
       send({ type: 'emote', emoji: '👊' });
     } else if (e.code === 'KeyF') {

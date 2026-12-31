@@ -273,8 +273,9 @@
         <button id="btn-open-wardrobe-lobby" class="btn btn-wardrobe btn-lg" type="button">🧥 Gardırop</button>
         <button id="btn-start-match" class="btn btn-primary btn-lg">⚽ MAÇI BAŞLAT</button>
         <button id="btn-resume-match" class="btn btn-primary btn-lg hidden">▶ Maça Dön (ESC)</button>
+        <button id="btn-pause-match" class="btn btn-gold btn-sm hidden" type="button">⏸️ Maçı Durdur</button>
         <button id="btn-restart-match" class="btn btn-gold btn-sm hidden">🔁 Yeniden Başlat</button>
-        <button id="btn-stop-match" class="btn btn-danger btn-sm hidden">⏹️ Maçı Durdur</button>
+        <button id="btn-stop-match" class="btn btn-danger btn-sm hidden">⏹️ Maçı Bitir</button>
         <div id="waiting-host-msg" class="waiting-msg hidden">Lobi liderinin maçı başlatması bekleniyor...</div>
       </div>
     </div>
@@ -375,6 +376,12 @@
     <div id="center-banner" class="center-banner hidden">
       <div id="banner-title" class="banner-title">3</div>
       <div id="banner-sub" class="banner-sub"></div>
+    </div>
+
+    <!-- Live Paused Overlay Banner -->
+    <div id="hud-paused-banner" class="paused-banner hidden">
+      <div class="paused-title">⏸️ MAÇ DURDURULDU</div>
+      <div id="hud-paused-sub" class="paused-sub">Lobi lideri devam ettirdiğinde kaldığı yerden sürecek...</div>
     </div>
 
     <!-- Live Tab Scoreboard Overlay (Hold TAB) -->
